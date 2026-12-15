@@ -104,7 +104,8 @@
       title: 'Admin',
       items: [
         { label: 'Create As-Built', path: '/pages/asbuilt/full.html' },
-        { label: 'UCCX Script Viewer', path: '/pages/admin/uccx-script-viewer.html' }
+        { label: 'UCCX Script Viewer', path: '/pages/admin/uccx-script-viewer.html' },
+        { label: 'WAV to TTS', path: '/pages/admin/wav-to-tts.html' }
       ]
     }
   ];

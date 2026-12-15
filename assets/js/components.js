@@ -69,7 +69,8 @@
   // interior pages show the same Admin children.
   const HOME_ADMIN_ITEMS = [
     { title: 'Create As-Built',      href: 'pages/asbuilt/full.html' },
-    { title: 'UCCX Script Viewer', href: 'pages/admin/uccx-script-viewer.html' }
+    { title: 'UCCX Script Viewer', href: 'pages/admin/uccx-script-viewer.html' },
+    { title: 'WAV to TTS', desc: 'Drop WAV files, folders, or .zip; transcribes locally with Whisper-base and exports a CSV of filename → text.', href: 'pages/admin/wav-to-tts.html' }
   ];
 
   const ADMIN_SECTIONS = `

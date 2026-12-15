@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>WAV to TTS - Orbit</title>
+  <link rel="icon" type="image/png" href="../../assets/images/Orbit_Icon-192.png">
+  <link rel="stylesheet" href="../../assets/css/theme.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    .w2t-wrap { display:flex; flex-direction:column; gap:20px; }
+    .w2t-drop {
+      border:2px dashed var(--border); border-radius:16px; padding:36px 24px; background:var(--card);
+      text-align:center; cursor:pointer; transition:border-color .18s ease, background .18s ease;
+    }
+    .w2t-drop.dragover { border-color:#159DD8; background:rgba(21,157,216,.08); }
+    .w2t-drop .ico { font-size:36px; margin-bottom:10px; }
+    .w2t-drop h3 { margin:0 0 6px; font-size:1.05rem; }
+    .w2t-drop p { margin:0; color:var(--muted); font-size:0.9rem; }
+    .w2t-drop .btn-row { margin-top:14px; display:flex; gap:8px; justify-content:center; flex-wrap:wrap; }
+
+    .w2t-model-card {
+      padding:14px 16px; border:1px solid var(--border); border-radius:12px; background:var(--card);
+      display:flex; flex-direction:column; gap:8px;
+    }
+    .w2t-model-card .head { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+    .w2t-model-card h3 { margin:0; font-size:0.95rem; }
+    .w2t-model-card .state { font-size:0.85rem; color:var(--muted); }
+    .w2t-model-card .state.ok { color:#86efac; }
+    .w2t-model-card .state.load { color:#9ad3ec; }
+    .w2t-model-card .state.err { color:#fca5a5; }
+    .w2t-bar { height:6px; background:rgba(255,255,255,.08); border-radius:3px; overflow:hidden; display:none; }
+    .w2t-bar.open { display:block; }
+    .w2t-bar-fill { height:100%; background:linear-gradient(90deg,#159DD8,#38bdf8); transition:width .2s ease; width:0%; }
+
+    .w2t-table-wrap { border:1px solid var(--border); border-radius:12px; background:var(--card); overflow:hidden; }
+    .w2t-table { width:100%; border-collapse:collapse; font-size:0.9rem; }
+    .w2t-table th { text-align:left; padding:10px 14px; font-size:0.78rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); border-bottom:1px solid var(--border); background:rgba(255,255,255,.02); }
+    .w2t-table td { padding:10px 14px; border-bottom:1px solid rgba(255,255,255,.05); vertical-align:top; }
+    .w2t-table tr:last-child td { border-bottom:none; }
+    .w2t-table td.file { font-family:ui-monospace,'SF Mono',Menlo,monospace; font-size:0.85rem; color:var(--muted); max-width:280px; word-break:break-all; }
+    .w2t-table td.status { width:120px; }
+    .w2t-table td.actions { width:80px; text-align:right; }
+    .w2t-status-chip { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:999px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; }
+    .w2t-status-chip.pending { background:rgba(255,255,255,.06); border:1px solid var(--border); color:var(--muted); }
+    .w2t-status-chip.running { background:rgba(21,157,216,.14); border:1px solid rgba(21,157,216,.45); color:#9ad3ec; }
+    .w2t-status-chip.done { background:rgba(16,185,129,.14); border:1px solid rgba(16,185,129,.45); color:#86efac; }
+    .w2t-status-chip.err { background:rgba(239,68,68,.14); border:1px solid rgba(239,68,68,.5); color:#fca5a5; }
+
+    .w2t-text { font-size:0.9rem; color:var(--fg); line-height:1.45; white-space:pre-wrap; word-wrap:break-word; }
+    .w2t-text.placeholder { color:var(--muted); font-style:italic; }
+
+    .w2t-toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+    .w2t-stats { display:flex; gap:14px; flex-wrap:wrap; font-size:0.85rem; color:var(--muted); }
+    .w2t-stats strong { color:var(--fg); font-size:0.95rem; }
+
+    .w2t-empty { padding:40px 20px; text-align:center; color:var(--muted); }
+
+    .w2t-mini { background:transparent; border:1px solid var(--border); color:var(--muted); border-radius:8px; padding:2px 8px; font-size:11px; cursor:pointer; }
+    .w2t-mini:hover { color:#9ad3ec; border-color:#159DD8; }
+
+    .w2t-toast { position:fixed; bottom:20px; right:20px; padding:10px 16px; border-radius:12px; background:rgba(16,185,129,.14); border:1px solid rgba(16,185,129,.5); color:#86efac; font-weight:600; font-size:0.9rem; opacity:0; transform:translateY(10px); transition:opacity .2s, transform .2s; pointer-events:none; z-index:9999; }
+    .w2t-toast.open { opacity:1; transform:translateY(0); }
+    .w2t-toast.err { background:rgba(239,68,68,.14); border-color:rgba(239,68,68,.5); color:#fca5a5; }
+  </style>
+</head>
+<body class="dark-mode">
+  <script>if (localStorage.getItem('tpRailExpanded') === 'true') document.body.classList.add('tp-rail-expanded');</script>
+  <api-tools-header basepath="../../"></api-tools-header>
+  <main>
+    <div class="wrap wide contentWrap">
+      <section class="card">
+        <div class="pageHeader">
+          <div>
+            <h1>WAV to TTS</h1>
+            <p class="lead">Drop WAV files, a folder of WAVs, or a .zip archive. Each prompt is transcribed locally in the browser with Whisper-base and exported to CSV so you can paste the text into Cisco Cloud TTS prompts in Flow Designer.</p>
+          </div>
+        </div>
+
+        <div class="w2t-wrap">
+          <!-- Drop zone -->
+          <div class="w2t-drop" id="w2tDrop" tabindex="0">
+            <div class="ico" aria-hidden="true">⤓</div>
+            <h3>Drop files, folders, or a .zip here</h3>
+            <p>Supported: <code>.wav</code> files individually, inside folders, or inside <code>.zip</code> archives.</p>
+            <div class="btn-row">
+              <button class="btn primary" id="w2tPickFiles" type="button">Choose .wav files</button>
+              <button class="btn" id="w2tPickFolder" type="button">Choose folder</button>
+              <button class="btn" id="w2tPickZip" type="button">Choose .zip</button>
+            </div>
+            <input type="file" id="w2tFiles" accept=".wav,audio/wav,audio/wave,audio/x-wav" multiple hidden />
+            <input type="file" id="w2tFolder" webkitdirectory directory multiple hidden />
+            <input type="file" id="w2tZip" accept=".zip,application/zip" multiple hidden />
+          </div>
+
+          <!-- Model status -->
+          <div class="w2t-model-card">
+            <div class="head">
+              <h3>Whisper-base model <span style="color:var(--muted);font-weight:400;font-size:0.82rem;">(~145 MB, cached after first use)</span></h3>
+              <span class="state" id="w2tModelState">Not loaded. Will download on first file.</span>
+            </div>
+            <div class="w2t-bar" id="w2tModelBar"><div class="w2t-bar-fill" id="w2tModelBarFill"></div></div>
+          </div>
+
+          <!-- Toolbar -->
+          <div class="w2t-toolbar">
+            <div class="w2t-stats" id="w2tStats"><strong>0</strong> files queued</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button class="btn" id="w2tTranscribeBtn" type="button" disabled>Transcribe all</button>
+              <button class="btn" id="w2tClearBtn" type="button" disabled>Clear</button>
+              <button class="btn primary" id="w2tDownloadCsvBtn" type="button" disabled>⬇ Download CSV</button>
+            </div>
+          </div>
+
+          <!-- Results table -->
+          <div class="w2t-table-wrap">
+            <table class="w2t-table">
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Status</th>
+                  <th>Transcribed text</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="w2tRows">
+                <tr><td colspan="4" class="w2t-empty">No files yet. Drop WAV files above to get started.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div class="w2t-toast" id="w2tToast"></div>
+
+  <!-- JSZip for .zip handling (same CDN pattern the As-Built flow uses) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="../../assets/js/theme.js"></script>
+  <script type="module">
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  const state = {
+    rows: [],           // [{ id, name, size, file, status, text, error }]
+    transcriber: null,
+    modelLoading: false,
+    transcribing: false,
+    nextId: 1,
+  };
+
+  function toast(msg, isErr) {
+    const el = $('w2tToast'); if (!el) return;
+    el.textContent = msg;
+    el.classList.toggle('err', !!isErr);
+    el.classList.add('open');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove('open'), 2400);
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // File intake — individual files, folders, zips, drag-drop
+  // ─────────────────────────────────────────────────────────────
+  function isWavName(name) { return /\.wave?$/i.test(name); }
+
+  function addFile(file, displayName) {
+    state.rows.push({
+      id: state.nextId++,
+      name: displayName || file.name,
+      size: file.size,
+      file,
+      status: 'pending',
+      text: '',
+      error: ''
+    });
+  }
+
+  async function ingestFiles(files, rootPathPrefix) {
+    for (const f of files) {
+      if (!f) continue;
+      const name = (rootPathPrefix ? rootPathPrefix + '/' : '') + (f.webkitRelativePath || f.name);
+      if (/\.zip$/i.test(f.name)) {
+        await ingestZip(f);
+      } else if (isWavName(f.name)) {
+        addFile(f, name);
+      }
+    }
+    renderRows();
+  }
+
+  async function ingestZip(zipFile) {
+    try {
+      const zip = await JSZip.loadAsync(zipFile);
+      const entries = Object.values(zip.files).filter(e => !e.dir && isWavName(e.name));
+      for (const entry of entries) {
+        const blob = await entry.async('blob');
+        // Make a File-like with the archive path preserved
+        const f = new File([blob], entry.name.split('/').pop(), { type: 'audio/wav' });
+        addFile(f, `${zipFile.name} › ${entry.name}`);
+      }
+      if (!entries.length) toast(`No .wav files inside ${zipFile.name}.`, true);
+    } catch (err) {
+      toast(`Could not read ${zipFile.name}: ${err.message || err}`, true);
+    }
+  }
+
+  // Drag-drop: honor folders via webkitGetAsEntry
+  async function ingestDataTransfer(dt) {
+    const items = dt.items ? Array.from(dt.items) : [];
+    const entryPromises = [];
+    for (const item of items) {
+      if (item.kind !== 'file') continue;
+      const entry = item.webkitGetAsEntry && item.webkitGetAsEntry();
+      if (entry) entryPromises.push(walkEntry(entry, ''));
+      else { const f = item.getAsFile(); if (f) await ingestFiles([f]); }
+    }
+    await Promise.all(entryPromises);
+    renderRows();
+  }
+
+  function walkEntry(entry, path) {
+    return new Promise((resolve) => {
+      if (entry.isFile) {
+        entry.file(async (f) => {
+          const dispPath = path ? `${path}/${f.name}` : f.name;
+          if (/\.zip$/i.test(f.name)) await ingestZip(f);
+          else if (isWavName(f.name)) addFile(f, dispPath);
+          resolve();
+        }, () => resolve());
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const children = [];
+        const readBatch = () => reader.readEntries(async (batch) => {
+          if (!batch.length) {
+            await Promise.all(children.map(c => walkEntry(c, path ? `${path}/${entry.name}` : entry.name)));
+            resolve();
+            return;
+          }
+          children.push(...batch);
+          readBatch();
+        }, () => resolve());
+        readBatch();
+      } else resolve();
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // Rendering
+  // ─────────────────────────────────────────────────────────────
+  function statusChip(s) {
+    if (s === 'running') return '<span class="w2t-status-chip running">Transcribing…</span>';
+    if (s === 'done')    return '<span class="w2t-status-chip done">Done</span>';
+    if (s === 'err')     return '<span class="w2t-status-chip err">Error</span>';
+    return '<span class="w2t-status-chip pending">Pending</span>';
+  }
+
+  function renderRows() {
+    const body = $('w2tRows');
+    if (!state.rows.length) {
+      body.innerHTML = '<tr><td colspan="4" class="w2t-empty">No files yet. Drop WAV files above to get started.</td></tr>';
+    } else {
+      body.innerHTML = state.rows.map(r => `
+        <tr data-row-id="${r.id}">
+          <td class="file" title="${esc(r.name)}">${esc(r.name)}</td>
+          <td class="status">${statusChip(r.status)}</td>
+          <td><div class="w2t-text ${!r.text && r.status !== 'err' ? 'placeholder' : ''}">${r.status === 'err' ? esc(r.error || 'Failed') : esc(r.text || (r.status === 'done' ? '(empty)' : '—'))}</div></td>
+          <td class="actions"><button class="w2t-mini" data-remove="${r.id}" type="button">Remove</button></td>
+        </tr>
+      `).join('');
+      body.querySelectorAll('[data-remove]').forEach(btn => btn.addEventListener('click', () => {
+        const id = parseInt(btn.dataset.remove, 10);
+        state.rows = state.rows.filter(r => r.id !== id);
+        renderRows();
+      }));
+    }
+    const done = state.rows.filter(r => r.status === 'done').length;
+    const err = state.rows.filter(r => r.status === 'err').length;
+    const pending = state.rows.filter(r => r.status === 'pending').length;
+    $('w2tStats').innerHTML = `<strong>${state.rows.length}</strong> files${state.rows.length ? ` · <strong>${done}</strong> done · <strong>${pending}</strong> pending${err ? ` · <strong style="color:#fca5a5;">${err}</strong> errored` : ''}` : ''}`;
+    $('w2tTranscribeBtn').disabled = state.transcribing || pending === 0;
+    $('w2tTranscribeBtn').textContent = state.transcribing ? 'Transcribing…' : (pending > 0 ? `Transcribe ${pending} file${pending===1?'':'s'}` : 'Nothing to transcribe');
+    $('w2tClearBtn').disabled = state.transcribing || state.rows.length === 0;
+    $('w2tDownloadCsvBtn').disabled = done === 0;
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // Whisper model load + transcription
+  // ─────────────────────────────────────────────────────────────
+  async function ensureTranscriber() {
+    if (state.transcriber) return state.transcriber;
+    if (state.modelLoading) {
+      // wait for in-flight load
+      while (state.modelLoading) await new Promise(r => setTimeout(r, 200));
+      return state.transcriber;
+    }
+    state.modelLoading = true;
+    $('w2tModelState').textContent = 'Downloading model (one-time, ~145 MB)…';
+    $('w2tModelState').className = 'state load';
+    $('w2tModelBar').classList.add('open');
+    try {
+      const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.2/dist/transformers.min.js');
+      // Allow remote model download, use browser cache
+      env.allowRemoteModels = true;
+      env.useBrowserCache = true;
+      const transcriber = await pipeline('automatic-speech-recognition', 'Xenova/whisper-base', {
+        progress_callback: (p) => {
+          if (p?.status === 'progress' && typeof p.progress === 'number') {
+            $('w2tModelBarFill').style.width = Math.min(100, Math.round(p.progress)) + '%';
+          } else if (p?.status === 'done' || p?.status === 'ready') {
+            $('w2tModelBarFill').style.width = '100%';
+          } else if (p?.status === 'download') {
+            $('w2tModelState').textContent = `Downloading ${p.file || 'model'}…`;
+          }
+        }
+      });
+      state.transcriber = transcriber;
+      $('w2tModelState').textContent = 'Loaded. Ready to transcribe.';
+      $('w2tModelState').className = 'state ok';
+      setTimeout(() => $('w2tModelBar').classList.remove('open'), 800);
+      return transcriber;
+    } catch (err) {
+      $('w2tModelState').textContent = `Failed to load model: ${err.message || err}`;
+      $('w2tModelState').className = 'state err';
+      $('w2tModelBar').classList.remove('open');
+      throw err;
+    } finally {
+      state.modelLoading = false;
+    }
+  }
+
+  // Decode a WAV file to a 16kHz mono Float32Array (what Whisper expects)
+  async function fileToMono16k(file) {
+    const ab = await file.arrayBuffer();
+    // AudioContext can decode a wide range of formats; .wav works natively.
+    const ctxTmp = new (window.AudioContext || window.webkitAudioContext)();
+    const decoded = await ctxTmp.decodeAudioData(ab.slice(0));
+    await ctxTmp.close();
+    const sampleRate = 16000;
+    const length = Math.max(1, Math.ceil(decoded.duration * sampleRate));
+    const offline = new OfflineAudioContext(1, length, sampleRate);
+    const src = offline.createBufferSource();
+    src.buffer = decoded;
+    src.connect(offline.destination);
+    src.start();
+    const rendered = await offline.startRendering();
+    return rendered.getChannelData(0);
+  }
+
+  async function transcribeOne(row) {
+    row.status = 'running'; row.text = ''; row.error = '';
+    renderRows();
+    try {
+      const transcriber = await ensureTranscriber();
+      const audio = await fileToMono16k(row.file);
+      const out = await transcriber(audio, {
+        chunk_length_s: 30,
+        stride_length_s: 5,
+        language: 'english',
+        task: 'transcribe',
+        return_timestamps: false
+      });
+      row.text = (out?.text || '').trim();
+      row.status = 'done';
+    } catch (err) {
+      row.status = 'err';
+      row.error = err?.message || String(err);
+    }
+    renderRows();
+  }
+
+  async function transcribeAll() {
+    if (state.transcribing) return;
+    state.transcribing = true;
+    renderRows();
+    try {
+      for (const row of state.rows) {
+        if (row.status !== 'pending') continue;
+        await transcribeOne(row);
+      }
+      const done = state.rows.filter(r => r.status === 'done').length;
+      const err = state.rows.filter(r => r.status === 'err').length;
+      toast(err ? `Done — ${done} transcribed, ${err} errored.` : `Done — ${done} transcribed.`);
+    } finally {
+      state.transcribing = false;
+      renderRows();
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // CSV export
+  // ─────────────────────────────────────────────────────────────
+  function toCsvCell(s) {
+    const v = String(s == null ? '' : s);
+    return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  }
+
+  function downloadCsv() {
+    const done = state.rows.filter(r => r.status === 'done');
+    if (!done.length) return;
+    const rows = [['File','Text']];
+    done.forEach(r => rows.push([r.name, r.text]));
+    const csv = rows.map(cols => cols.map(toCsvCell).join(',')).join('\n');
+    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const date = new Date().toISOString().slice(0, 10);
+    const a = document.createElement('a');
+    a.href = url; a.download = `wav_to_tts_${date}.csv`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('CSV downloaded.');
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // Wire up
+  // ─────────────────────────────────────────────────────────────
+  const drop = $('w2tDrop');
+  drop.addEventListener('click', (e) => {
+    // Only trigger file picker if drop zone body (not a button) was clicked
+    if (e.target.closest('.btn')) return;
+    $('w2tFiles').click();
+  });
+  ['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('dragover'); }));
+  ['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('dragover'); }));
+  drop.addEventListener('drop', e => { e.preventDefault(); ingestDataTransfer(e.dataTransfer); });
+
+  $('w2tPickFiles').addEventListener('click', e => { e.stopPropagation(); $('w2tFiles').click(); });
+  $('w2tPickFolder').addEventListener('click', e => { e.stopPropagation(); $('w2tFolder').click(); });
+  $('w2tPickZip').addEventListener('click', e => { e.stopPropagation(); $('w2tZip').click(); });
+
+  $('w2tFiles').addEventListener('change', e => { ingestFiles(Array.from(e.target.files || [])); e.target.value = ''; });
+  $('w2tFolder').addEventListener('change', e => { ingestFiles(Array.from(e.target.files || [])); e.target.value = ''; });
+  $('w2tZip').addEventListener('change', e => { ingestFiles(Array.from(e.target.files || [])); e.target.value = ''; });
+
+  $('w2tTranscribeBtn').addEventListener('click', transcribeAll);
+  $('w2tClearBtn').addEventListener('click', () => { state.rows = []; renderRows(); });
+  $('w2tDownloadCsvBtn').addEventListener('click', downloadCsv);
+
+  renderRows();
+  </script>
+</body>
+</html>
