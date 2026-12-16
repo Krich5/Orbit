@@ -373,9 +373,11 @@
       <div class="contactCard" style="margin-top:12px;">
         <div class="fieldRow" id="contactFields"></div>
       </div>
-      <div class="actionsRow" style="margin-top:12px; justify-content:flex-end;">
+      <div class="actionsRow" style="margin-top:12px; justify-content:space-between; align-items:center;">
+        <div id="addContactStatus" class="helper" style="flex:1; min-width:0; word-break:break-word;"></div>
         <button class="btn primary" id="addBtn" type="button">Add Contact</button>
       </div>
+      <div id="addContactErrorBody" style="display:none; margin-top:10px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace; font-size:12px; background:var(--input); border:1px solid var(--border); border-radius:10px; padding:10px; max-height:200px; overflow:auto; white-space:pre-wrap; color:var(--fg);"></div>
     </div>
   </div>
 
@@ -778,12 +780,33 @@
       }
     });
 
+    const addContactStatus = document.getElementById('addContactStatus');
+    const addContactErrorBody = document.getElementById('addContactErrorBody');
+
+    const setAddContactStatus = (message, state) => {
+      if (!addContactStatus) return;
+      addContactStatus.textContent = message || '';
+      addContactStatus.style.color = state === 'err' ? '#ef4444' : state === 'ok' ? '#15803d' : 'var(--muted)';
+    };
+
+    const showAddContactError = (payload) => {
+      if (!addContactErrorBody) return;
+      if (payload == null) {
+        addContactErrorBody.style.display = 'none';
+        addContactErrorBody.textContent = '';
+        return;
+      }
+      const text = typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2);
+      addContactErrorBody.textContent = text;
+      addContactErrorBody.style.display = 'block';
+    };
+
     addBtn.addEventListener('click', async () => {
       const campaignId = activeCampaignId || extractCampaignId(campaignIdInput.value);
       const contactListId = activeContactListId;
+      showAddContactError(null);
       if (!campaignId || !contactListId) {
-        addBtn.textContent = 'Error';
-        setTimeout(() => { addBtn.textContent = 'Add Contact'; }, 3000);
+        setAddContactStatus('Campaign ID and List ID are required.', 'err');
         return;
       }
       syncCampaignIds(campaignId);
@@ -795,33 +818,35 @@
         .filter(item => item.value);
 
       if (!attributes.length) {
-        addBtn.textContent = 'Error';
-        setTimeout(() => { addBtn.textContent = 'Add Contact'; }, 3000);
+        setAddContactStatus('Fill in at least one field before adding.', 'err');
         return;
       }
 
       const payload = { contacts: [{ contactAttributes: attributes }] };
       addBtn.disabled = true;
       addBtn.textContent = 'Adding…';
+      setAddContactStatus('Adding contact…', '');
       try {
         const url = `${API_BASE}/v3/campaign-management/campaigns/${encodeURIComponent(campaignId)}/contact-list/${encodeURIComponent(contactListId)}/contacts`;
-        await callApi(url, {
+        const data = await callApi(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
         addBtn.textContent = 'Added';
+        const summary = data?.summary || data?.outcome || 'Queued for adding to the contact list.';
+        setAddContactStatus(summary, 'ok');
         setTimeout(() => {
           addBtn.textContent = 'Add Contact';
           addBtn.disabled = false;
           contactFields.querySelectorAll('[data-contact-field]').forEach(input => { input.value = ''; });
         }, 3000);
       } catch (err) {
-        addBtn.textContent = 'Error';
-        setTimeout(() => {
-          addBtn.textContent = 'Add Contact';
-          addBtn.disabled = false;
-        }, 3000);
+        addBtn.textContent = 'Add Contact';
+        addBtn.disabled = false;
+        const message = err?.message || 'Request failed.';
+        setAddContactStatus(message, 'err');
+        if (err?.payload) showAddContactError(err.payload);
       }
     });
 
@@ -993,6 +1018,8 @@
       activeContactListId = listId || '';
       addContactMeta.textContent = `Campaign ${campaignId} • List ID ${activeContactListId || '—'}`;
       renderContactFields();
+      setAddContactStatus('', '');
+      showAddContactError(null);
       addContactModal.classList.add('open');
       addContactModal.setAttribute('aria-hidden', 'false');
     };
