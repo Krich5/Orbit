@@ -66,6 +66,11 @@
     .filterMeta { font-size:11px; color:var(--muted); margin-top:6px; }
     .filterItem input { accent-color: var(--accent-blue); }
     .contactCard { border:1px dashed var(--border); border-radius:14px; padding:12px; background:var(--card); }
+    .suggestMeta { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
+    .suggestChip { font-size:10px; font-weight:600; padding:2px 7px; border-radius:999px; border:1px solid var(--border); background:var(--panel); color:var(--muted); letter-spacing:.02em; }
+    .suggestChip--live { background:rgba(34,197,94,.12); border-color:rgba(34,197,94,.4); color:#15803d; }
+    .suggestChip--draft { background:rgba(234,179,8,.14); border-color:rgba(234,179,8,.4); color:#a16207; }
+    .suggestChip--ended { background:rgba(100,116,139,.14); border-color:rgba(100,116,139,.4); color:#475569; }
     .toggleRow { display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
     .toggleRow label { margin:0; font-size:13px; color:var(--fg); font-weight:600; }
     .toggleRow input { width:auto; }
@@ -153,9 +158,20 @@
         </div>
         <div class="fieldRow">
           <div>
+            <label for="campaignGroup">Campaign Group</label>
+            <div class="suggestWrap">
+              <input id="campaignGroup" placeholder="e.g. Kenley_Testing" autocomplete="off" />
+              <button class="suggestToggle" id="campaignGroupSuggestToggle" type="button" aria-label="Show saved groups">▾</button>
+              <div class="suggestList" id="campaignGroupSuggest"></div>
+            </div>
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <button class="btn" id="loadCampaignsBtn" type="button">Load Campaigns</button>
+          </div>
+          <div>
             <label for="campaignId">Campaign ID</label>
             <div class="suggestWrap">
-              <input id="campaignId" placeholder="CCV_1234567890" autocomplete="off" />
+              <input id="campaignId" placeholder="CCV_… or pick from group" autocomplete="off" />
               <button class="suggestToggle" id="campaignSuggestToggle" type="button" aria-label="Show saved campaigns">▾</button>
               <div class="suggestList" id="campaignSuggest"></div>
             </div>
@@ -163,6 +179,10 @@
           <div style="display:flex; align-items:flex-end;">
             <button class="btn primary" id="listBtn" type="button">Search</button>
           </div>
+        </div>
+        <div class="statusBar">
+          <span class="statusDot" id="groupDot"></span>
+          <span class="status" id="groupStatusDetail">No group loaded yet.</span>
         </div>
         <div class="statusBar">
           <span class="statusDot" id="listDot"></span>
@@ -268,6 +288,16 @@
           </div>
         </div>
         <div class="modalBlock">
+          <div class="sectionTitle">Campaign Groups</div>
+          <div>
+            <label for="groupInput">Group Name</label>
+            <input id="groupInput" placeholder="e.g. Kenley_Testing" />
+          </div>
+          <div class="actionsRow">
+            <button class="btn primary" id="saveGroupBtn" type="button">Save</button>
+          </div>
+        </div>
+        <div class="modalBlock">
           <div class="sectionTitle">Contact Headers</div>
           <div>
             <label for="contactHeadersInput">Headers</label>
@@ -292,7 +322,10 @@
           </div>
         </div>
         <div class="modalBlock">
-          <div class="sectionTitle"> </div>
+          <div class="sectionTitle">Saved Campaign Groups</div>
+          <div class="savedList" id="savedGroupList">
+            <div class="helper">No saved groups yet.</div>
+          </div>
         </div>
       </div>
     </div>
@@ -446,8 +479,20 @@
     const HEADERS_STORE_KEY = 'ocmContactHeaders';
     const DEFAULT_HEADERS = ['Account Number', 'First', 'Last', 'Number'];
     const DNC_STORE_KEY = 'ocmDncLists';
+    const GROUP_STORE_KEY = 'ocmCampaignGroups';
     let activeContactListId = '';
     let activeCampaignId = '';
+    let liveCampaignsCache = [];
+
+    const campaignGroupInput = document.getElementById('campaignGroup');
+    const campaignGroupSuggest = document.getElementById('campaignGroupSuggest');
+    const campaignGroupSuggestToggle = document.getElementById('campaignGroupSuggestToggle');
+    const loadCampaignsBtn = document.getElementById('loadCampaignsBtn');
+    const groupDot = document.getElementById('groupDot');
+    const groupStatusDetail = document.getElementById('groupStatusDetail');
+    const groupInput = document.getElementById('groupInput');
+    const saveGroupBtn = document.getElementById('saveGroupBtn');
+    const savedGroupList = document.getElementById('savedGroupList');
 
     const extractCampaignId = (value) => {
       const raw = (value || '').trim();
@@ -1141,12 +1186,46 @@
     }
 
     const buildSuggestions = (filterValue = '') => {
-      const items = readCampaigns();
-      const term = filterValue.trim().toLowerCase();
-      return items.filter(item => {
-        if (!term) return true;
-        return (item.name || '').toLowerCase().includes(term) || (item.id || '').toLowerCase().includes(term);
+      const saved = readCampaigns();
+      const seen = new Set();
+      const combined = [];
+      liveCampaignsCache.forEach(item => {
+        if (!item || !item.id || seen.has(item.id)) return;
+        seen.add(item.id);
+        combined.push({ ...item, live: true });
       });
+      saved.forEach(item => {
+        if (!item || !item.id || seen.has(item.id)) return;
+        seen.add(item.id);
+        combined.push({ ...item, live: false });
+      });
+      const term = filterValue.trim().toLowerCase();
+      return combined.filter(item => {
+        if (!term) return true;
+        const bag = `${item.name || ''} ${item.id || ''} ${item.group || ''} ${item.mode || ''} ${item.status || ''}`.toLowerCase();
+        return bag.includes(term);
+      });
+    };
+
+    const statusChipClass = (status) => {
+      const s = String(status || '').toLowerCase();
+      if (s === 'draft') return 'suggestChip--draft';
+      if (s === 'ended' || s === 'stopped' || s === 'completed') return 'suggestChip--ended';
+      if (s) return 'suggestChip--live';
+      return '';
+    };
+
+    const renderSuggestItem = (item) => {
+      const chips = [];
+      if (item.status) chips.push(`<span class="suggestChip ${statusChipClass(item.status)}">${item.status}</span>`);
+      if (item.mode) chips.push(`<span class="suggestChip">${item.mode}</span>`);
+      if (item.live) chips.push(`<span class="suggestChip suggestChip--live">Live</span>`);
+      const metaRow = chips.length ? `<div class="suggestMeta">${chips.join('')}</div>` : '';
+      return `
+        <div class="suggestName">${item.name || 'Campaign'}</div>
+        <div class="suggestId">${item.id || ''}</div>
+        ${metaRow}
+      `;
     };
 
     const refreshSuggestions = (filterValue = '') => {
@@ -1159,10 +1238,7 @@
       items.forEach(item => {
         const row = document.createElement('div');
         row.className = 'suggestItem';
-        row.innerHTML = `
-          <div class="suggestName">${item.name || 'Campaign'}</div>
-          <div class="suggestId">${item.id || ''}</div>
-        `;
+        row.innerHTML = renderSuggestItem(item);
         row.addEventListener('click', () => {
           const id = item.id || '';
           const name = item.name || 'Campaign';
@@ -1186,10 +1262,7 @@
       items.forEach(item => {
         const row = document.createElement('div');
         row.className = 'suggestItem';
-        row.innerHTML = `
-          <div class="suggestName">${item.name || 'Campaign'}</div>
-          <div class="suggestId">${item.id || ''}</div>
-        `;
+        row.innerHTML = renderSuggestItem(item);
         row.addEventListener('click', () => {
           const id = item.id || '';
           const name = item.name || 'Campaign';
@@ -1308,6 +1381,164 @@
 
     document.addEventListener('keydown', (event) => {
     });
+
+    const readGroups = () => {
+      try {
+        const raw = localStorage.getItem(GROUP_STORE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    };
+
+    const writeGroups = (items) => {
+      localStorage.setItem(GROUP_STORE_KEY, JSON.stringify(items));
+    };
+
+    const renderGroupList = () => {
+      if (!savedGroupList) return;
+      const items = readGroups();
+      savedGroupList.innerHTML = '';
+      if (!items.length) {
+        savedGroupList.innerHTML = '<div class="helper">No saved groups yet.</div>';
+        return;
+      }
+      items.forEach((name, idx) => {
+        const row = document.createElement('div');
+        row.className = 'savedItem';
+        row.innerHTML = `
+          <div class="savedMeta">
+            <div class="savedName">${name}</div>
+          </div>
+          <button class="miniBtn miniBtn--danger" type="button" data-remove-group="${idx}">Remove</button>
+        `;
+        row.querySelector('[data-remove-group]')?.addEventListener('click', () => {
+          const next = readGroups().filter((_, i) => i !== idx);
+          writeGroups(next);
+          renderGroupList();
+          refreshGroupSuggestions();
+        });
+        savedGroupList.appendChild(row);
+      });
+    };
+
+    const refreshGroupSuggestions = (filterValue = '') => {
+      if (!campaignGroupSuggest) return;
+      const term = String(filterValue || '').trim().toLowerCase();
+      const items = readGroups().filter(name => !term || name.toLowerCase().includes(term));
+      campaignGroupSuggest.innerHTML = '';
+      if (!items.length) {
+        campaignGroupSuggest.classList.remove('open');
+        return;
+      }
+      items.forEach(name => {
+        const row = document.createElement('div');
+        row.className = 'suggestItem';
+        row.innerHTML = `<div class="suggestName">${name}</div>`;
+        row.addEventListener('click', () => {
+          campaignGroupInput.value = name;
+          campaignGroupSuggest.classList.remove('open');
+          loadCampaignsFromGroup();
+        });
+        campaignGroupSuggest.appendChild(row);
+      });
+      campaignGroupSuggest.classList.add('open');
+    };
+
+    const saveGroupFromInput = () => {
+      if (!groupInput) return;
+      const name = groupInput.value.trim();
+      if (!name) return;
+      const items = readGroups();
+      if (!items.some(g => g.toLowerCase() === name.toLowerCase())) items.push(name);
+      writeGroups(items);
+      groupInput.value = '';
+      renderGroupList();
+      refreshGroupSuggestions();
+    };
+
+    if (saveGroupBtn) saveGroupBtn.addEventListener('click', saveGroupFromInput);
+
+    const loadCampaignsFromGroup = async () => {
+      if (!campaignGroupInput) return;
+      const groupName = campaignGroupInput.value.trim();
+      if (!groupName) {
+        setStatus(groupDot, groupStatusDetail, 'Enter a campaign group name.', 'err');
+        return;
+      }
+      // Remember the group for next time
+      const groups = readGroups();
+      if (!groups.some(g => g.toLowerCase() === groupName.toLowerCase())) {
+        groups.push(groupName);
+        writeGroups(groups);
+        renderGroupList();
+      }
+      localStorage.setItem('ocmCampaignGroup', groupName);
+      setStatus(groupDot, groupStatusDetail, `Loading campaigns in "${groupName}"…`, '');
+      if (loadCampaignsBtn) { loadCampaignsBtn.disabled = true; loadCampaignsBtn.textContent = 'Loading…'; }
+      try {
+        const url = `${API_BASE}/v3/campaign-management/campaign-groups/${encodeURIComponent(groupName)}/campaigns`;
+        const data = await callApi(url, { method: 'GET' });
+        const rows = Array.isArray(data?.campaigns) ? data.campaigns : [];
+        liveCampaignsCache = rows.map(c => ({
+          id: c.campaignId,
+          name: c.campaignName,
+          status: c.status,
+          mode: c.campaignDialingMode,
+          group: c.campaignGroupName,
+          startDate: c.startDate,
+          createdBy: c.campaignCreatedBy
+        })).filter(c => c.id);
+        setStatus(groupDot, groupStatusDetail, `Loaded ${liveCampaignsCache.length} campaign${liveCampaignsCache.length === 1 ? '' : 's'} from "${groupName}".`, 'ok');
+        // Surface them in the Campaign ID suggest dropdown
+        refreshSuggestions('');
+        if (campaignIdInput) campaignIdInput.focus();
+      } catch (err) {
+        liveCampaignsCache = [];
+        setStatus(groupDot, groupStatusDetail, err.message || 'Error loading campaigns.', 'err');
+      } finally {
+        if (loadCampaignsBtn) { loadCampaignsBtn.disabled = false; loadCampaignsBtn.textContent = 'Load Campaigns'; }
+      }
+    };
+
+    if (loadCampaignsBtn) loadCampaignsBtn.addEventListener('click', loadCampaignsFromGroup);
+
+    if (campaignGroupInput) {
+      campaignGroupInput.addEventListener('focus', () => refreshGroupSuggestions(campaignGroupInput.value));
+      campaignGroupInput.addEventListener('input', () => refreshGroupSuggestions(campaignGroupInput.value));
+      campaignGroupInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          campaignGroupSuggest.classList.remove('open');
+          loadCampaignsFromGroup();
+        }
+      });
+    }
+
+    if (campaignGroupSuggestToggle) {
+      campaignGroupSuggestToggle.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const isOpen = campaignGroupSuggest.classList.contains('open');
+        if (isOpen) campaignGroupSuggest.classList.remove('open');
+        else refreshGroupSuggestions('');
+      });
+    }
+
+    document.addEventListener('click', (event) => {
+      if (!campaignGroupSuggest) return;
+      const within = campaignGroupSuggest.contains(event.target) || (campaignGroupInput && campaignGroupInput.contains(event.target));
+      if (!within) campaignGroupSuggest.classList.remove('open');
+    });
+
+    // Restore last used group so the picker is sticky across visits
+    const cachedGroup = localStorage.getItem('ocmCampaignGroup') || '';
+    if (cachedGroup && campaignGroupInput) campaignGroupInput.value = cachedGroup;
+
+    renderGroupList();
+
+    // Ensure the saved-groups block refreshes whenever the Settings modal is opened.
+    if (campaignManageBtn) campaignManageBtn.addEventListener('click', renderGroupList);
 
     loadUserContext();
   </script>
