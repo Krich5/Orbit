@@ -66,6 +66,8 @@
     .filterMeta { font-size:11px; color:var(--muted); margin-top:6px; }
     .filterItem input { accent-color: var(--accent-blue); }
     .contactCard { border:1px dashed var(--border); border-radius:14px; padding:12px; background:var(--card); }
+    .suggestWrap { position:relative; z-index:5; }
+    .suggestList { z-index:200 !important; }
     .suggestMeta { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
     .suggestChip { font-size:10px; font-weight:600; padding:2px 7px; border-radius:999px; border:1px solid var(--border); background:var(--panel); color:var(--muted); letter-spacing:.02em; }
     .suggestChip--live { background:rgba(34,197,94,.12); border-color:rgba(34,197,94,.4); color:#15803d; }
@@ -141,9 +143,6 @@
   <api-tools-header basepath="../../"></api-tools-header>
   <main>
     <div class="wrap wide pageStack">
-      <div class="tokenBanner" id="tokenWarningBanner" hidden>
-        <strong>Token sessions do not work with this page.</strong> Please sign in again using a Webex local admin account before continuing.
-      </div>
       <section class="card requestCard">
         <button class="gearBtn" id="campaignManageBtn" type="button" title="Add Campaigns" aria-label="Add Campaigns">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -381,26 +380,29 @@
     </div>
   </div>
 
-  <div class="modal" id="contactLogModal" aria-hidden="true">
-    <div class="modalCard modalCard--wide">
+  <div class="modal" id="lookupContactModal" aria-hidden="true">
+    <div class="modalCard">
       <div class="modalHeader">
         <div>
-          <h2 class="modalTitle">Added Contacts</h2>
-          <div class="modalSub" id="contactLogMeta">List ID —</div>
+          <h2 class="modalTitle">Look Up Contact</h2>
+          <div class="modalSub" id="lookupContactMeta">List ID —</div>
         </div>
-        <button class="modalClose" id="contactLogClose" type="button" aria-label="Close">✕</button>
+        <button class="modalClose" id="lookupContactClose" type="button" aria-label="Close">✕</button>
       </div>
       <div class="helper" style="margin:10px 0 12px;">
-        Cisco does not expose a public endpoint to list contacts inside a contact list. This view shows contacts that were added through OpsHub on this browser.
+        Probes the campaign-management API for the contact id (phone number, account number, or whichever field the campaign uses as its unique key).
       </div>
-      <div class="actionsRow" style="margin:0 0 10px; justify-content:space-between;">
-        <div id="contactLogSummary" class="helper"></div>
-        <div style="display:flex; gap:8px;">
-          <button class="btn" id="contactLogExportBtn" type="button">Export CSV</button>
-          <button class="btn" id="contactLogClearBtn" type="button">Clear History</button>
+      <div class="fieldRow">
+        <div style="grid-column: 1 / -1;">
+          <label for="lookupContactIdInput">Contact ID</label>
+          <input id="lookupContactIdInput" placeholder="e.g. +13855950504 or 12345" autocomplete="off" />
         </div>
       </div>
-      <div id="contactLogTable" style="border:1px solid var(--border); border-radius:14px; overflow:auto; max-height:60vh;"></div>
+      <div class="actionsRow" style="margin-top:12px; justify-content:space-between; align-items:center;">
+        <div id="lookupContactStatus" class="helper" style="flex:1; min-width:0; word-break:break-word;"></div>
+        <button class="btn primary" id="lookupContactBtn" type="button">Check</button>
+      </div>
+      <div id="lookupContactBody" style="display:none; margin-top:10px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace; font-size:12px; background:var(--input); border:1px solid var(--border); border-radius:10px; padding:10px; max-height:260px; overflow:auto; white-space:pre-wrap; color:var(--fg);"></div>
     </div>
   </div>
 
@@ -497,7 +499,6 @@
     const contactHeadersInput = document.getElementById('contactHeadersInput');
     const saveHeadersBtn = document.getElementById('saveHeadersBtn');
     const saveHeadersStatus = document.getElementById('saveHeadersStatus');
-    const tokenWarningBanner = document.getElementById('tokenWarningBanner');
 
     const getToken = () => localStorage.getItem(KEYS.bearer) || '';
     const CAMPAIGN_STORE_KEY = 'ocmCampaigns';
@@ -541,11 +542,6 @@
       if (userNameEl) userNameEl.textContent = userName || 'Authenticated';
       if (userOrgEl) userOrgEl.textContent = orgName || orgId || '';
     };
-
-    const loginMethod = localStorage.getItem('authLoginMethod') || '';
-    if (tokenWarningBanner) {
-      tokenWarningBanner.hidden = loginMethod !== 'token';
-    }
 
     const setStatus = (dotEl, textEl, message, state) => {
       if (textEl) textEl.textContent = message;
@@ -680,16 +676,16 @@
             ${String(item.contactListSource || '').toLowerCase() === 'api'
               ? `<button class="actionBtnMini" type="button" data-add-contact="${item.contactListId ?? ''}" title="Add Contact">+</button>`
               : `<button class="actionBtnMini is-disabled" type="button" title="Contacts can only be added to API based contact lists" disabled>+</button>`}
-            <button class="actionBtnMini" type="button" data-view-contacts="${item.contactListId ?? ''}" title="View contacts added from OpsHub">👁</button>
+            <button class="actionBtnMini" type="button" data-lookup-contact="${item.contactListId ?? ''}" title="Look up a contact on this list">🔍</button>
           </div>
         `;
         row.querySelector('[data-add-contact]')?.addEventListener('click', () => {
           const listId = item.contactListId ?? '';
           openAddContactModal(listId);
         });
-        row.querySelector('[data-view-contacts]')?.addEventListener('click', () => {
+        row.querySelector('[data-lookup-contact]')?.addEventListener('click', () => {
           const listId = item.contactListId ?? '';
-          openContactLogModal(listId);
+          openLookupContactModal(listId);
         });
         listTable.appendChild(row);
       });
@@ -862,9 +858,7 @@
           body: JSON.stringify(payload)
         });
         addBtn.textContent = 'Added';
-        const summary = data?.summary || data?.outcome || 'Queued for adding to the contact list.';
-        setAddContactStatus(summary, 'ok');
-        appendContactLog(campaignId, contactListId, attributes);
+        setAddContactStatus('Added.', 'ok');
         setTimeout(() => {
           addBtn.textContent = 'Add Contact';
           addBtn.disabled = false;
@@ -1545,7 +1539,7 @@
           group: c.campaignGroupName,
           startDate: c.startDate,
           createdBy: c.campaignCreatedBy
-        })).filter(c => c.id);
+        })).filter(c => c.id && String(c.status || '').toLowerCase() !== 'ended');
         setStatus(groupDot, groupStatusDetail, `Loaded ${liveCampaignsCache.length} campaign${liveCampaignsCache.length === 1 ? '' : 's'} from "${groupName}".`, 'ok');
         // Surface them in the Campaign ID suggest dropdown
         refreshSuggestions('');
@@ -1597,138 +1591,85 @@
     if (campaignManageBtn) campaignManageBtn.addEventListener('click', renderGroupList);
 
     // ------------------------------------------------------------------
-    // Added Contacts log (Cisco does not expose a list-contacts GET endpoint)
+    // Lookup Contact (probes the campaign-management API for a contact id)
     // ------------------------------------------------------------------
-    const CONTACT_LOG_KEY = 'ocmContactLog';
-    const contactLogModal = document.getElementById('contactLogModal');
-    const contactLogClose = document.getElementById('contactLogClose');
-    const contactLogMeta = document.getElementById('contactLogMeta');
-    const contactLogTable = document.getElementById('contactLogTable');
-    const contactLogSummary = document.getElementById('contactLogSummary');
-    const contactLogClearBtn = document.getElementById('contactLogClearBtn');
-    const contactLogExportBtn = document.getElementById('contactLogExportBtn');
-    let activeLogCampaignId = '';
-    let activeLogListId = '';
+    const lookupContactModal = document.getElementById('lookupContactModal');
+    const lookupContactClose = document.getElementById('lookupContactClose');
+    const lookupContactMeta = document.getElementById('lookupContactMeta');
+    const lookupContactIdInput = document.getElementById('lookupContactIdInput');
+    const lookupContactBtn = document.getElementById('lookupContactBtn');
+    const lookupContactStatus = document.getElementById('lookupContactStatus');
+    const lookupContactBody = document.getElementById('lookupContactBody');
+    let activeLookupCampaignId = '';
+    let activeLookupListId = '';
 
-    const readContactLog = () => {
-      try {
-        const raw = localStorage.getItem(CONTACT_LOG_KEY);
-        const parsed = raw ? JSON.parse(raw) : {};
-        return (parsed && typeof parsed === 'object') ? parsed : {};
-      } catch {
-        return {};
-      }
+    const setLookupStatus = (message, state) => {
+      if (!lookupContactStatus) return;
+      lookupContactStatus.textContent = message || '';
+      lookupContactStatus.style.color = state === 'err' ? '#ef4444' : state === 'ok' ? '#15803d' : 'var(--muted)';
     };
 
-    const writeContactLog = (log) => {
-      localStorage.setItem(CONTACT_LOG_KEY, JSON.stringify(log));
+    const showLookupBody = (payload) => {
+      if (!lookupContactBody) return;
+      if (payload == null) { lookupContactBody.style.display = 'none'; lookupContactBody.textContent = ''; return; }
+      lookupContactBody.textContent = typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2);
+      lookupContactBody.style.display = 'block';
     };
 
-    const logKey = (campaignId, listId) => `${campaignId || ''}::${listId || ''}`;
-
-    const appendContactLog = (campaignId, listId, attributes) => {
-      if (!campaignId || !listId) return;
-      const log = readContactLog();
-      const key = logKey(campaignId, listId);
-      const entries = Array.isArray(log[key]) ? log[key] : [];
-      entries.unshift({
-        submittedAt: new Date().toISOString(),
-        attributes: (attributes || []).map(a => ({ fieldName: a.fieldName, value: a.value }))
-      });
-      // Keep at most the last 500 per list to stay under localStorage limits
-      log[key] = entries.slice(0, 500);
-      writeContactLog(log);
-    };
-
-    const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-
-    const renderContactLog = () => {
-      if (!contactLogTable) return;
-      const log = readContactLog();
-      const entries = log[logKey(activeLogCampaignId, activeLogListId)] || [];
-      if (!entries.length) {
-        contactLogTable.innerHTML = '<div class="listEmpty" style="padding:14px 16px;">No contacts have been added to this list from OpsHub on this browser.</div>';
-        if (contactLogSummary) contactLogSummary.textContent = '0 tracked contacts.';
-        return;
-      }
-      // Collect all headers present across entries so columns match the data
-      const headerSet = new Set();
-      entries.forEach(entry => (entry.attributes || []).forEach(a => headerSet.add(a.fieldName)));
-      const headers = [...headerSet];
-      const headerCells = headers.map(h => `<div class="listCell" style="font-weight:700;">${escHtml(h)}</div>`).join('');
-      const colCount = headers.length + 1; // +1 for timestamp
-      const gridCols = `180px ${headers.map(() => 'minmax(120px, 1fr)').join(' ')}`;
-      const rows = entries.map(entry => {
-        const byName = Object.fromEntries((entry.attributes || []).map(a => [a.fieldName, a.value]));
-        const cells = headers.map(h => `<div class="listCell">${escHtml(byName[h] ?? '')}</div>`).join('');
-        return `
-          <div class="listRow" style="display:grid; grid-template-columns:${gridCols};">
-            <div class="listCell" style="color:var(--muted);">${escHtml(formatDate(entry.submittedAt))}</div>
-            ${cells}
-          </div>
-        `;
-      }).join('');
-      contactLogTable.innerHTML = `
-        <div class="listHeader" style="display:grid; grid-template-columns:${gridCols};">
-          <div class="listCell">Submitted</div>
-          ${headerCells}
-        </div>
-        ${rows}
-      `;
-      if (contactLogSummary) contactLogSummary.textContent = `${entries.length} tracked contact${entries.length === 1 ? '' : 's'}.`;
-    };
-
-    const openContactLogModal = (listId) => {
+    const openLookupContactModal = (listId) => {
       const campaignId = activeCampaignId || extractCampaignId(campaignIdInput.value);
       if (!campaignId || !listId) return;
-      activeLogCampaignId = campaignId;
-      activeLogListId = listId;
-      if (contactLogMeta) contactLogMeta.textContent = `Campaign ${campaignId} • List ID ${listId}`;
-      renderContactLog();
-      contactLogModal.classList.add('open');
-      contactLogModal.setAttribute('aria-hidden', 'false');
+      activeLookupCampaignId = campaignId;
+      activeLookupListId = listId;
+      if (lookupContactMeta) lookupContactMeta.textContent = `Campaign ${campaignId} • List ID ${listId}`;
+      if (lookupContactIdInput) lookupContactIdInput.value = '';
+      setLookupStatus('', '');
+      showLookupBody(null);
+      lookupContactModal.classList.add('open');
+      lookupContactModal.setAttribute('aria-hidden', 'false');
+      setTimeout(() => lookupContactIdInput?.focus(), 50);
     };
 
-    const closeContactLogModal = () => {
-      contactLogModal.classList.remove('open');
-      contactLogModal.setAttribute('aria-hidden', 'true');
+    const closeLookupContactModal = () => {
+      lookupContactModal.classList.remove('open');
+      lookupContactModal.setAttribute('aria-hidden', 'true');
     };
 
-    if (contactLogClose) contactLogClose.addEventListener('click', closeContactLogModal);
-    if (contactLogModal) contactLogModal.addEventListener('click', (event) => {
-      if (event.target === contactLogModal) closeContactLogModal();
-    });
+    const runLookup = async () => {
+      const contactId = (lookupContactIdInput?.value || '').trim();
+      if (!contactId) { setLookupStatus('Enter a contact ID (phone or account number).', 'err'); return; }
+      if (!activeLookupCampaignId || !activeLookupListId) { setLookupStatus('Missing campaign or list context.', 'err'); return; }
+      showLookupBody(null);
+      lookupContactBtn.disabled = true; lookupContactBtn.textContent = 'Checking…';
+      setLookupStatus('Probing campaign-management API…', '');
+      try {
+        const url = `${API_BASE}/v3/campaign-management/campaigns/${encodeURIComponent(activeLookupCampaignId)}/contact-list/${encodeURIComponent(activeLookupListId)}/contacts/${encodeURIComponent(contactId)}`;
+        const data = await callApi(url, { method: 'GET' });
+        setLookupStatus(`Contact "${contactId}" found on list ${activeLookupListId}.`, 'ok');
+        showLookupBody(data);
+      } catch (err) {
+        const message = err?.message || 'Lookup failed.';
+        // 404 / Not Found is the honest "not on list" answer; any other error is a real API error.
+        if (/404|not found/i.test(message)) {
+          setLookupStatus(`Contact "${contactId}" was not found on list ${activeLookupListId}.`, 'err');
+        } else if (/405|method not allowed/i.test(message)) {
+          setLookupStatus('Cisco does not support GET for this endpoint on your tenant — no public way to look up a single contact.', 'err');
+        } else {
+          setLookupStatus(message, 'err');
+        }
+        if (err?.payload) showLookupBody(err.payload);
+      } finally {
+        lookupContactBtn.disabled = false; lookupContactBtn.textContent = 'Check';
+      }
+    };
 
-    if (contactLogClearBtn) contactLogClearBtn.addEventListener('click', () => {
-      const log = readContactLog();
-      delete log[logKey(activeLogCampaignId, activeLogListId)];
-      writeContactLog(log);
-      renderContactLog();
+    if (lookupContactBtn) lookupContactBtn.addEventListener('click', runLookup);
+    if (lookupContactIdInput) lookupContactIdInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') { event.preventDefault(); runLookup(); }
     });
-
-    if (contactLogExportBtn) contactLogExportBtn.addEventListener('click', () => {
-      const log = readContactLog();
-      const entries = log[logKey(activeLogCampaignId, activeLogListId)] || [];
-      if (!entries.length) return;
-      const headerSet = new Set();
-      entries.forEach(entry => (entry.attributes || []).forEach(a => headerSet.add(a.fieldName)));
-      const headers = ['Submitted', ...headerSet];
-      const esc = (v) => {
-        const s = String(v ?? '');
-        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-      };
-      const rows = entries.map(entry => {
-        const byName = Object.fromEntries((entry.attributes || []).map(a => [a.fieldName, a.value]));
-        return headers.map(h => esc(h === 'Submitted' ? entry.submittedAt : (byName[h] ?? ''))).join(',');
-      });
-      const csv = '﻿' + [headers.map(esc).join(','), ...rows].join('\n');
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `ocm_contacts_${activeLogCampaignId}_${activeLogListId}_${new Date().toISOString().slice(0,10)}.csv`;
-      document.body.appendChild(a); a.click(); a.remove();
-      URL.revokeObjectURL(url);
+    if (lookupContactClose) lookupContactClose.addEventListener('click', closeLookupContactModal);
+    if (lookupContactModal) lookupContactModal.addEventListener('click', (event) => {
+      if (event.target === lookupContactModal) closeLookupContactModal();
     });
 
     loadUserContext();
