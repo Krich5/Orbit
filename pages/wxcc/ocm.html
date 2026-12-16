@@ -222,7 +222,7 @@
           <div class="listCell">Created</div>
             <div class="listCell">Activated</div>
             <div class="listCell">Expires</div>
-            <div class="listCell">Add Contact</div>
+            <div class="listCell">Contact Control</div>
           </div>
           <div class="listEmpty" id="listEmpty">No contact lists loaded yet.</div>
         </div>
@@ -377,6 +377,32 @@
         <button class="btn primary" id="addBtn" type="button">Add Contact</button>
       </div>
       <div id="addContactErrorBody" style="display:none; margin-top:10px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace; font-size:12px; background:var(--input); border:1px solid var(--border); border-radius:10px; padding:10px; max-height:200px; overflow:auto; white-space:pre-wrap; color:var(--fg);"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="removeContactModal" aria-hidden="true">
+    <div class="modalCard">
+      <div class="modalHeader">
+        <div>
+          <h2 class="modalTitle">Remove Contact</h2>
+          <div class="modalSub" id="removeContactMeta">List ID —</div>
+        </div>
+        <button class="modalClose" id="removeContactClose" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="helper" style="margin:10px 0 12px;">
+        Attempts DELETE on the contact first. If the endpoint does not accept DELETE, falls back to PATCH with status CLOSED — which Cisco marks as "Closed via API call" so it is no longer dialed.
+      </div>
+      <div class="fieldRow">
+        <div style="grid-column: 1 / -1;">
+          <label for="removeContactIdInput">Contact ID</label>
+          <input id="removeContactIdInput" placeholder="e.g. +13855950504 or 12345" autocomplete="off" />
+        </div>
+      </div>
+      <div class="actionsRow" style="margin-top:12px; justify-content:space-between; align-items:center;">
+        <div id="removeContactStatus" class="helper" style="flex:1; min-width:0; word-break:break-word;"></div>
+        <button class="btn primary" id="removeContactBtn" type="button">Remove</button>
+      </div>
+      <div id="removeContactBody" style="display:none; margin-top:10px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace; font-size:12px; background:var(--input); border:1px solid var(--border); border-radius:10px; padding:10px; max-height:260px; overflow:auto; white-space:pre-wrap; color:var(--fg);"></div>
     </div>
   </div>
 
@@ -672,16 +698,23 @@
           <div class="listCell" data-label="Created">${formatDate(item.dateOfCreation)}</div>
           <div class="listCell" data-label="Activated">${formatDate(item.dateOfActivation)}</div>
           <div class="listCell" data-label="Expires">${formatDate(item.dateOfExpiry)}</div>
-          <div class="listCell" data-label="Add Contact" style="gap:6px;">
+          <div class="listCell" data-label="Contact Control" style="gap:6px;">
             ${String(item.contactListSource || '').toLowerCase() === 'api'
               ? `<button class="actionBtnMini" type="button" data-add-contact="${item.contactListId ?? ''}" title="Add Contact">+</button>`
               : `<button class="actionBtnMini is-disabled" type="button" title="Contacts can only be added to API based contact lists" disabled>+</button>`}
+            ${String(item.contactListSource || '').toLowerCase() === 'api'
+              ? `<button class="actionBtnMini" type="button" data-remove-contact="${item.contactListId ?? ''}" title="Remove Contact">−</button>`
+              : `<button class="actionBtnMini is-disabled" type="button" title="Contacts can only be removed from API based contact lists" disabled>−</button>`}
             <button class="actionBtnMini" type="button" data-lookup-contact="${item.contactListId ?? ''}" title="Look up a contact on this list">🔍</button>
           </div>
         `;
         row.querySelector('[data-add-contact]')?.addEventListener('click', () => {
           const listId = item.contactListId ?? '';
           openAddContactModal(listId);
+        });
+        row.querySelector('[data-remove-contact]')?.addEventListener('click', () => {
+          const listId = item.contactListId ?? '';
+          openRemoveContactModal(listId);
         });
         row.querySelector('[data-lookup-contact]')?.addEventListener('click', () => {
           const listId = item.contactListId ?? '';
@@ -1670,6 +1703,108 @@
     if (lookupContactClose) lookupContactClose.addEventListener('click', closeLookupContactModal);
     if (lookupContactModal) lookupContactModal.addEventListener('click', (event) => {
       if (event.target === lookupContactModal) closeLookupContactModal();
+    });
+
+    // ------------------------------------------------------------------
+    // Remove Contact — DELETE first, fall back to PATCH {contactStatus:'CLOSED'}
+    // ------------------------------------------------------------------
+    const removeContactModal = document.getElementById('removeContactModal');
+    const removeContactClose = document.getElementById('removeContactClose');
+    const removeContactMeta = document.getElementById('removeContactMeta');
+    const removeContactIdInput = document.getElementById('removeContactIdInput');
+    const removeContactBtn = document.getElementById('removeContactBtn');
+    const removeContactStatus = document.getElementById('removeContactStatus');
+    const removeContactBody = document.getElementById('removeContactBody');
+    let activeRemoveCampaignId = '';
+    let activeRemoveListId = '';
+
+    const setRemoveStatus = (message, state) => {
+      if (!removeContactStatus) return;
+      removeContactStatus.textContent = message || '';
+      removeContactStatus.style.color = state === 'err' ? '#ef4444' : state === 'ok' ? '#15803d' : 'var(--muted)';
+    };
+
+    const showRemoveBody = (payload) => {
+      if (!removeContactBody) return;
+      if (payload == null) { removeContactBody.style.display = 'none'; removeContactBody.textContent = ''; return; }
+      removeContactBody.textContent = typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2);
+      removeContactBody.style.display = 'block';
+    };
+
+    const openRemoveContactModal = (listId) => {
+      const campaignId = activeCampaignId || extractCampaignId(campaignIdInput.value);
+      if (!campaignId || !listId) return;
+      activeRemoveCampaignId = campaignId;
+      activeRemoveListId = listId;
+      if (removeContactMeta) removeContactMeta.textContent = `Campaign ${campaignId} • List ID ${listId}`;
+      if (removeContactIdInput) removeContactIdInput.value = '';
+      setRemoveStatus('', '');
+      showRemoveBody(null);
+      removeContactModal.classList.add('open');
+      removeContactModal.setAttribute('aria-hidden', 'false');
+      setTimeout(() => removeContactIdInput?.focus(), 50);
+    };
+
+    const closeRemoveContactModal = () => {
+      removeContactModal.classList.remove('open');
+      removeContactModal.setAttribute('aria-hidden', 'true');
+    };
+
+    const runRemove = async () => {
+      const contactId = (removeContactIdInput?.value || '').trim();
+      if (!contactId) { setRemoveStatus('Enter a contact ID.', 'err'); return; }
+      if (!activeRemoveCampaignId || !activeRemoveListId) { setRemoveStatus('Missing campaign or list context.', 'err'); return; }
+      showRemoveBody(null);
+      removeContactBtn.disabled = true; removeContactBtn.textContent = 'Removing…';
+      setRemoveStatus('Trying DELETE…', '');
+      const url = `${API_BASE}/v3/campaign-management/campaigns/${encodeURIComponent(activeRemoveCampaignId)}/contact-list/${encodeURIComponent(activeRemoveListId)}/contacts/${encodeURIComponent(contactId)}`;
+      try {
+        const data = await callApi(url, { method: 'DELETE' });
+        setRemoveStatus(`Contact "${contactId}" removed from list ${activeRemoveListId}.`, 'ok');
+        showRemoveBody(data);
+        return;
+      } catch (err) {
+        const message = err?.message || '';
+        const looksUnsupported = /405|method not allowed|not supported|not allowed/i.test(message);
+        const looksMissing = /404|not found/i.test(message);
+        if (looksMissing) {
+          setRemoveStatus(`Contact "${contactId}" was not found on list ${activeRemoveListId}.`, 'err');
+          if (err?.payload) showRemoveBody(err.payload);
+          removeContactBtn.disabled = false; removeContactBtn.textContent = 'Remove';
+          return;
+        }
+        if (!looksUnsupported) {
+          setRemoveStatus(message || 'DELETE failed.', 'err');
+          if (err?.payload) showRemoveBody(err.payload);
+          removeContactBtn.disabled = false; removeContactBtn.textContent = 'Remove';
+          return;
+        }
+        setRemoveStatus('DELETE not supported — trying PATCH to CLOSED…', '');
+      }
+      // Fallback: PATCH {contactStatus:'CLOSED'}
+      try {
+        const data = await callApi(url, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contactStatus: 'CLOSED' })
+        });
+        setRemoveStatus(`Contact "${contactId}" marked CLOSED on list ${activeRemoveListId} (no longer dialed).`, 'ok');
+        showRemoveBody(data);
+      } catch (err) {
+        setRemoveStatus(err?.message || 'PATCH failed.', 'err');
+        if (err?.payload) showRemoveBody(err.payload);
+      } finally {
+        removeContactBtn.disabled = false; removeContactBtn.textContent = 'Remove';
+      }
+    };
+
+    if (removeContactBtn) removeContactBtn.addEventListener('click', runRemove);
+    if (removeContactIdInput) removeContactIdInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') { event.preventDefault(); runRemove(); }
+    });
+    if (removeContactClose) removeContactClose.addEventListener('click', closeRemoveContactModal);
+    if (removeContactModal) removeContactModal.addEventListener('click', (event) => {
+      if (event.target === removeContactModal) closeRemoveContactModal();
     });
 
     loadUserContext();
