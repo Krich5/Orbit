@@ -303,17 +303,25 @@
             <div class="cg-shared-settings-title">Template Source</div>
             <div class="queue-type-grid" id="cgFlowTemplateModeGrid">
               <button type="button" class="queue-type-card active" data-template-mode="static">
-                <span class="queue-type-title">Static Template</span>
+                <span class="queue-type-title">Template</span>
               </button>
               <button type="button" class="queue-type-card" data-template-mode="copy">
                 <span class="queue-type-title">Copy from Tenant Flow</span>
               </button>
+            </div>
+            <div class="cg-shared-settings-grid" id="cgFlowStaticPicker" style="margin-top:10px; align-items:end;">
+              <label class="cg-shared-field" style="flex:1;">
+                <span>Template</span>
+                <select id="cgFlowStaticSelect"></select>
+              </label>
+              <button class="btn secondary sm" type="button" id="cgFlowTemplatePreviewBtn">👁 Preview Flow</button>
             </div>
             <div class="cg-shared-settings-grid hidden" id="cgFlowCopyPicker">
               <label class="cg-shared-field" style="flex:1;">
                 <span>Tenant Flow</span>
                 <select id="cgFlowCopySelect"><option value="">Select a flow…</option></select>
               </label>
+              <button class="btn secondary sm" type="button" id="cgFlowCopyPreviewBtn" style="align-self:end;">👁 Preview Flow</button>
             </div>
             <p id="cgFlowTemplateStatus" class="cg-shared-settings-hint" style="display:block; margin: 10px 0 0;"></p>
           </div>
@@ -407,6 +415,16 @@
     </div>
   </div>
 
+  <div class="cg-modal-overlay" id="cgFlowTemplatePreviewModal">
+    <div class="cg-modal-card" style="max-width: 820px;">
+      <h3 id="cgFlowTemplatePreviewTitle">Template Preview</h3>
+      <div id="cgFlowTemplatePreviewBody"></div>
+      <div class="cg-modal-actions">
+        <button class="btn primary" type="button" data-modal-cancel>Close</button>
+      </div>
+    </div>
+  </div>
+
   <div class="cg-modal-overlay" id="cgMenuOptionsModal">
     <div class="cg-modal-card">
       <h3>Menu Options</h3>
@@ -415,6 +433,19 @@
       <div class="cg-modal-actions">
         <button class="btn secondary" type="button" data-modal-cancel>Cancel</button>
         <button class="btn primary" type="button" data-modal-save="menuOptions">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="cg-modal-overlay" id="cgFlowSkillsModal">
+    <div class="cg-modal-card" style="max-width: 680px;">
+      <h3>Skill Requirements</h3>
+      <p class="cg-shared-settings-hint" style="margin:0 0 10px;">Each requirement is applied to the queue-contact node when this flow row is imported. Skill, condition and value match Cisco's "Skill Requirement" fields on the QueueContact activity.</p>
+      <div id="cgFlowSkillRows"></div>
+      <button class="btn secondary sm" type="button" id="cgAddSkillRow">+ Add skill</button>
+      <div class="cg-modal-actions">
+        <button class="btn secondary" type="button" data-modal-cancel>Cancel</button>
+        <button class="btn primary" type="button" data-modal-save="flowSkills">Save</button>
       </div>
     </div>
   </div>

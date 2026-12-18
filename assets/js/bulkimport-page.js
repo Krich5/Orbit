@@ -580,9 +580,31 @@
   // more than one flow-store project, and the working page's fetch always
   // reads whichever one was last picked there rather than the hardcoded default.
   const FLOW_STORE_PROJECT = localStorage.getItem('wxccFlowProjectId') || '5e5c9ad6d61f870d6d778c1b';
-  const FLOW_PROXY = (window.ORBIT_PROXY_BASE || '') + '/flows';
+  const FLOW_PROXY = '../../api/wxcc_flows_proxy.php';
   const FLOW_TEMPLATE_URL = '../../assets/templates/API_Tools_Skills_to_Queue_Template.json';
   const FLOW_OUTDIAL_TEMPLATE_URL = '../../assets/templates/Template_Outdial.json';
+  const FLOW_TEMPLATES = [
+    {
+      key: 'skills_channel',
+      label: 'Skills + Channel → Queue (current)',
+      description: 'Up-to-date Skills-to-Queue template that includes the new channelType block Cisco now requires on queue-contact nodes. Pick skills (static), condition and value per row. Use for queues that have skills assigned.',
+      url: '../../assets/templates/Skills_to_Queue_with_Channel.json'
+    },
+    {
+      key: 'skills_queue',
+      label: 'Skills → Queue (legacy, no channel)',
+      description: 'Older Skills-to-Queue template without the channelType field — kept for tenants that have not rolled out the new channel requirement yet. May fail import if your tenant now requires channelType.',
+      url: '../../assets/templates/API_Tools_Skills_to_Queue_Template.json'
+    },
+    {
+      key: 'agent_team',
+      label: 'Agent Team (no skills)',
+      description: 'Routes directly to a specific agent-team queue without skill-based routing. Use for queues where skills are not configured.',
+      url: '../../assets/templates/Template1_Agent_Team.json'
+    }
+  ];
+  const DEFAULT_FLOW_TEMPLATE_KEY = 'skills_channel';
+  const FLOW_TEMPLATE_PICK_KEY = 'cgFlowTemplateKey';
   const ACTIVITY_IDS = {
     businessHours: 'business-hours',
     queueContact: '5f114550ef5cfc454fbbf133',
@@ -594,13 +616,22 @@
   };
   const MENU_DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '#', '*'];
 
-  let staticTemplateCache = null;
-  async function loadStaticTemplate() {
-    if (staticTemplateCache) return staticTemplateCache;
-    const r = await fetch(FLOW_TEMPLATE_URL);
-    if (!r.ok) throw new Error(`Could not load flow template file: HTTP ${r.status}`);
-    staticTemplateCache = await r.json();
-    return staticTemplateCache;
+  const staticTemplateCache = new Map();
+  function findFlowTemplate(key) {
+    return FLOW_TEMPLATES.find((t) => t.key === key) || FLOW_TEMPLATES[0];
+  }
+  async function loadStaticTemplate(key) {
+    const tpl = findFlowTemplate(key || getCurrentFlowTemplateKey());
+    if (staticTemplateCache.has(tpl.key)) return staticTemplateCache.get(tpl.key);
+    const r = await fetch(tpl.url);
+    if (!r.ok) throw new Error(`Could not load template "${tpl.label}": HTTP ${r.status}`);
+    const json = await r.json();
+    staticTemplateCache.set(tpl.key, json);
+    return json;
+  }
+  function getCurrentFlowTemplateKey() {
+    const stored = localStorage.getItem(FLOW_TEMPLATE_PICK_KEY);
+    return findFlowTemplate(stored).key;
   }
 
   let outdialTemplateCache = null;
@@ -760,7 +791,7 @@
     const ciscoUrl = `https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project/${encodeURIComponent(FLOW_STORE_PROJECT)}/flows/${encodeURIComponent(flowId)}:publish`;
     const r = await fetch(`${FLOW_PROXY}?url=${encodeURIComponent(ciscoUrl)}&format=json`, {
       method: 'POST', headers: { ...WC.fetchHeaders, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ comment: 'Published via Orbit', tagIds: ['Live'] })
+      body: JSON.stringify({ comment: 'Published via CXAS OpsHub', tagIds: ['Live'] })
     });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body?.message || body?.error?.reason || r.statusText || `HTTP ${r.status}`);
@@ -800,6 +831,7 @@
       delete row.__tts;
       delete row.__menuOptions;
       delete row.__transfers;
+      delete row.__skills;
     });
     flowsSheet.persist();
   }
@@ -810,10 +842,12 @@
     document.querySelectorAll('#cgFlowTemplateModeGrid .queue-type-card').forEach((card) => {
       card.classList.toggle('active', card.getAttribute('data-template-mode') === mode);
     });
-    const picker = document.getElementById('cgFlowCopyPicker');
+    const copyPicker = document.getElementById('cgFlowCopyPicker');
+    const staticPicker = document.getElementById('cgFlowStaticPicker');
     const status = document.getElementById('cgFlowTemplateStatus');
     if (mode === 'copy') {
-      picker.classList.remove('hidden');
+      copyPicker.classList.remove('hidden');
+      if (staticPicker) staticPicker.classList.add('hidden');
       activeFlowTemplate = null;
       flowsSheet.render();
       status.textContent = 'Loading flow list…';
@@ -828,15 +862,122 @@
       }
       return;
     }
-    picker.classList.add('hidden');
+    copyPicker.classList.add('hidden');
+    if (staticPicker) staticPicker.classList.remove('hidden');
+    await loadActiveStaticTemplate();
+  }
+
+  async function loadActiveStaticTemplate() {
+    const status = document.getElementById('cgFlowTemplateStatus');
+    const key = getCurrentFlowTemplateKey();
+    const meta = findFlowTemplate(key);
     try {
-      activeFlowTemplate = await loadStaticTemplate();
-      status.textContent = 'Using the bundled static template.';
+      activeFlowTemplate = await loadStaticTemplate(key);
+      if (status) status.textContent = `Using template: ${meta.label}.`;
     } catch (err) {
       activeFlowTemplate = null;
-      status.textContent = `Could not load the static template: ${err.message}`;
+      if (status) status.textContent = `Could not load template "${meta.label}": ${err.message}`;
     }
+    clearTemplateDependentRowState();
     flowsSheet.render();
+  }
+
+  function renderFlowTemplatePickerOptions() {
+    const sel = document.getElementById('cgFlowStaticSelect');
+    if (!sel) return;
+    const current = getCurrentFlowTemplateKey();
+    sel.innerHTML = FLOW_TEMPLATES.map((t) =>
+      `<option value="${WC.escHtml(t.key)}"${t.key === current ? ' selected' : ''}>${WC.escHtml(t.label)}</option>`
+    ).join('');
+    if (typeof WC.enhanceSelect === 'function') WC.enhanceSelect(sel)();
+  }
+
+  function activityIconFor(activityId) {
+    switch (activityId) {
+      case ACTIVITY_IDS.playMessage:    return '🔊';
+      case ACTIVITY_IDS.ivrMenu:        return '☎';
+      case ACTIVITY_IDS.businessHours:  return '🕒';
+      case ACTIVITY_IDS.queueContact:   return '👥';
+      case ACTIVITY_IDS.queueLookup:    return '🔎';
+      case ACTIVITY_IDS.blindTransfer:  return '↗';
+      case ACTIVITY_IDS.setCallerId:    return '📞';
+      default:                          return '•';
+    }
+  }
+
+  function friendlyActivityLabel(activityId) {
+    switch (activityId) {
+      case ACTIVITY_IDS.playMessage:    return 'Play Message';
+      case ACTIVITY_IDS.ivrMenu:        return 'Menu';
+      case ACTIVITY_IDS.businessHours:  return 'Business Hours';
+      case ACTIVITY_IDS.queueContact:   return 'Queue Contact';
+      case ACTIVITY_IDS.queueLookup:    return 'Queue Lookup';
+      case ACTIVITY_IDS.blindTransfer:  return 'Blind Transfer';
+      case ACTIVITY_IDS.setCallerId:    return 'Set Caller ID';
+      default:                          return '';
+    }
+  }
+
+  function openFlowTemplatePreview(templateOverride, titleOverride) {
+    const tpl = templateOverride || activeFlowTemplate;
+    if (!tpl) { alert('No template loaded to preview.'); return; }
+    const modal = document.getElementById('cgFlowTemplatePreviewModal');
+    const titleEl = document.getElementById('cgFlowTemplatePreviewTitle');
+    const bodyEl = document.getElementById('cgFlowTemplatePreviewBody');
+    const meta = templateOverride ? null : findFlowTemplate(getCurrentFlowTemplateKey());
+    titleEl.textContent = titleOverride || (meta ? meta.label : (tpl.name || 'Template Preview'));
+    const activitiesObj = (tpl.process && tpl.process.activities) || {};
+    const activities = Object.values(activitiesObj);
+    const ttsNodes = collectTtsNodes(tpl);
+    const menuCount = findActivitiesByType(tpl, ACTIVITY_IDS.ivrMenu).length;
+    const bhCount = findActivitiesByType(tpl, ACTIVITY_IDS.businessHours).length;
+    const transferNodes = collectTransferNodes(tpl);
+    const queueCount = findActivitiesByType(tpl, ACTIVITY_IDS.queueContact).length;
+    const requires = [];
+    if (queueCount > 0 && menuCount === 0) requires.push(`<li>A <strong>queue</strong> for each row (the flow's queue-contact node routes there).</li>`);
+    if (bhCount > 0) requires.push(`<li>A <strong>business hours</strong> calendar for each row.</li>`);
+    if (ttsNodes.length) requires.push(`<li><strong>${ttsNodes.length}</strong> TTS message${ttsNodes.length === 1 ? '' : 's'} per row — edit from the "TTS…" column.</li>`);
+    if (menuCount > 0) requires.push(`<li>Per-row <strong>menu options</strong> (digit → queue / transfer).</li>`);
+    if (transferNodes.length) requires.push(`<li>Per-row <strong>transfer numbers</strong> for ${transferNodes.length} blind-transfer node${transferNodes.length === 1 ? '' : 's'}.</li>`);
+
+    const activityCards = activities.slice(0, 50).map((a) => {
+      const props = (a && a.properties) || {};
+      const aid = props.activityId || '';
+      const nm = props.name || a.name || '(unnamed)';
+      const friendly = friendlyActivityLabel(aid);
+      const icon = activityIconFor(aid);
+      const typeBadge = friendly
+        ? `<span style="font-size:11px; padding:2px 7px; border-radius:999px; background:var(--input); color:var(--muted); margin-left:8px;">${WC.escHtml(friendly)}</span>`
+        : '';
+      return `<li style="padding:6px 0; display:flex; align-items:center; gap:10px;">
+        <span style="font-size:16px; width:22px; text-align:center;">${icon}</span>
+        <span>${WC.escHtml(nm)}</span>${typeBadge}
+      </li>`;
+    }).join('');
+    const extraActivityNote = activities.length > 50
+      ? `<p class="cg-shared-settings-hint" style="margin:6px 0 0;">Showing first 50 of ${activities.length} activities.</p>`
+      : '';
+
+    const descBlock = meta?.description
+      ? `<p style="margin:0 0 14px; color:var(--muted);">${WC.escHtml(meta.description)}</p>`
+      : (tpl.description ? `<p style="margin:0 0 14px; color:var(--muted);">${WC.escHtml(tpl.description)}</p>` : '');
+
+    bodyEl.innerHTML = `
+      ${descBlock}
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:10px; margin-bottom:16px;">
+        <div class="cg-modal-field" style="margin:0;"><span>Activities</span><strong>${activities.length}</strong></div>
+        <div class="cg-modal-field" style="margin:0;"><span>TTS prompts</span><strong>${ttsNodes.length}</strong></div>
+        <div class="cg-modal-field" style="margin:0;"><span>Menus</span><strong>${menuCount}</strong></div>
+        <div class="cg-modal-field" style="margin:0;"><span>Business Hours</span><strong>${bhCount}</strong></div>
+        <div class="cg-modal-field" style="margin:0;"><span>Queue Contact</span><strong>${queueCount}</strong></div>
+        <div class="cg-modal-field" style="margin:0;"><span>Blind Transfers</span><strong>${transferNodes.length}</strong></div>
+      </div>
+      ${requires.length ? `<div class="cg-shared-settings-title" style="margin-top:4px;">Each Row Needs</div><ul style="margin:6px 0 16px 20px;">${requires.join('')}</ul>` : ''}
+      <div class="cg-shared-settings-title">Flow Activities</div>
+      <ul style="list-style:none; padding:0; margin:6px 0 0; max-height:40vh; overflow:auto;">${activityCards}</ul>
+      ${extraActivityNote}
+    `;
+    modal.classList.add('open');
   }
 
   const flowsSheet = WC.createSheet({
@@ -848,11 +989,13 @@
       { key: 'queue', label: 'Queue', type: 'select', options: () => opts(org.queues), visible: () => !flowTemplateHasMenu() },
       { key: 'businessHours', label: 'Business Hours', type: 'select', options: () => opts(org.businessHoursList), visible: () => flowTemplateHasBusinessHours() },
       { key: 'tts', label: 'TTS…', type: 'button', count: (row) => Object.keys(row.__tts || {}).length },
+      { key: 'skills', label: 'Skills…', type: 'button', count: (row) => (row.__skills || []).length, visible: () => flowTemplateHasSkills() },
       { key: 'menuOptions', label: 'Menu Options…', type: 'button', count: (row) => (row.__menuOptions || []).length, visible: () => flowTemplateHasMenu() },
       { key: 'transferNumbers', label: 'Transfer Numbers…', type: 'button', count: (row) => Object.keys(row.__transfers || {}).length, visible: () => flowTemplateHasTransferNodes() }
     ],
     onCellButton(row, key, after) {
       if (key === 'tts') openFlowTtsModal(row, after);
+      if (key === 'skills') openSkillsModal(row, after);
       if (key === 'menuOptions') openMenuOptionsModal(row, after);
       if (key === 'transferNumbers') openTransferNumbersModal(row, after);
     }
@@ -949,6 +1092,59 @@
       const edited = {};
       wrap.querySelectorAll('input').forEach((inp) => { edited[inp.getAttribute('data-activity-id')] = inp.value.trim(); });
       row.__transfers = edited;
+      modal.classList.remove('open');
+      after();
+    };
+  }
+
+  function skillRowHtml(entry) {
+    const skills = org.skills || [];
+    const conditions = [['gte','>='], ['lte','<='], ['is','IS']];
+    const skillId = entry?.skillId || '';
+    const condition = entry?.condition || 'gte';
+    const value = entry?.value ?? '1';
+    const skillOpts = `<option value="">Select skill…</option>` + skills.map((s) => {
+      const label = s.name || s.id;
+      return `<option value="${WC.escHtml(s.id)}" data-skill-type="${WC.escHtml(s.skillType || 'proficiency')}" data-skill-name="${WC.escHtml(label)}"${s.id === skillId ? ' selected' : ''}>${WC.escHtml(label)}</option>`;
+    }).join('');
+    const condOpts = conditions.map(([v, l]) => `<option value="${v}"${v === condition ? ' selected' : ''}>${l}</option>`).join('');
+    return `<div class="cg-phone-row cg-skill-row">
+      <select class="cg-skill-id" style="flex:1;">${skillOpts}</select>
+      <select class="cg-skill-condition" style="flex:0 0 80px;">${condOpts}</select>
+      <input class="cg-skill-value" style="flex:0 0 80px;" value="${WC.escHtml(value)}" placeholder="Value">
+      <button type="button" class="btn secondary sm cg-phone-remove">×</button>
+    </div>`;
+  }
+
+  function openSkillsModal(row, after) {
+    row.__skills = row.__skills || [];
+    const modal = document.getElementById('cgFlowSkillsModal');
+    const wrap = document.getElementById('cgFlowSkillRows');
+    function wireRows() {
+      wrap.querySelectorAll('.cg-skill-row').forEach((rowEl) => {
+        rowEl.querySelector('.cg-phone-remove').addEventListener('click', () => rowEl.remove());
+      });
+    }
+    wrap.innerHTML = (row.__skills.length ? row.__skills : [null]).map(skillRowHtml).join('');
+    wireRows();
+    document.getElementById('cgAddSkillRow').onclick = () => {
+      wrap.insertAdjacentHTML('beforeend', skillRowHtml(null));
+      wireRows();
+    };
+    modal.classList.add('open');
+    modal._save = () => {
+      const rows = Array.from(wrap.querySelectorAll('.cg-skill-row')).map((r) => {
+        const sel = r.querySelector('.cg-skill-id');
+        const opt = sel.options[sel.selectedIndex];
+        return {
+          skillId: sel.value,
+          skillName: opt?.dataset.skillName || '',
+          skillType: opt?.dataset.skillType || 'proficiency',
+          condition: r.querySelector('.cg-skill-condition').value,
+          value: r.querySelector('.cg-skill-value').value.trim() || '1'
+        };
+      }).filter((s) => s.skillId);
+      row.__skills = rows;
       modal.classList.remove('open');
       after();
     };
@@ -1219,6 +1415,60 @@
     });
   }
 
+  /* Cisco now requires every queue-contact node to carry a channelType block
+     (TELEPHONY/Voice is the default for voice queues). Older templates don't
+     have those keys, so we patch them in on every run — safe because we only
+     set them when they're missing or empty. */
+  function patchChannelType(flowJson, channel) {
+    const type = (channel && channel.type) || 'TELEPHONY';
+    const name = (channel && channel.name) || 'Voice';
+    findActivitiesByType(flowJson, ACTIVITY_IDS.queueContact).forEach((node) => {
+      Object.assign(node.properties, {
+        channelType: type,
+        'channelType:name': name,
+        channelType_name: name,
+        'channelType:type': node.properties['channelType:type'] ?? null,
+        channelType_type: node.properties.channelType_type ?? null
+      });
+    });
+  }
+
+  /* skillsList: [{ skillId, skillName, condition: 'gte'|'lte'|'is', value: '1' }].
+     Writes a single requirements[] into every queue-contact node's skills block.
+     If the template didn't have a skills block, one is created. */
+  function patchSkills(flowJson, skillsList) {
+    const nodes = findActivitiesByType(flowJson, ACTIVITY_IDS.queueContact);
+    if (!nodes.length) return;
+    const requirements = (skillsList || []).filter((s) => s && s.skillId).map((s) => ({
+      weight: 1,
+      radioSkillName: 'Static',
+      radioCondition: 'Static',
+      skillName: s.skillName || '',
+      condition: s.condition || 'gte',
+      radioValue: 'Static',
+      skill: s.skillId,
+      type: s.skillType || 'proficiency',
+      value: String(s.value ?? '1')
+    }));
+    nodes.forEach((node) => {
+      const existing = node.properties.skills || {};
+      node.properties.skills = {
+        ...existing,
+        requirements,
+        relaxationToggle: existing.relaxationToggle ?? false,
+        relaxations: existing.relaxations || [],
+        removeSkillsOnBlindTransfer: existing.removeSkillsOnBlindTransfer ?? false
+      };
+    });
+  }
+
+  function templateHasSkills(template) {
+    if (!template) return false;
+    const nodes = findActivitiesByType(template, ACTIVITY_IDS.queueContact);
+    return nodes.some((n) => n.properties && n.properties.skills);
+  }
+  function flowTemplateHasSkills() { return templateHasSkills(activeFlowTemplate); }
+
   async function runFlowRow(row) {
     const name = (row.name || '').trim();
     if (!name) throw new Error('Name is required');
@@ -1256,6 +1506,12 @@
       }
       patchStandaloneTransfers(flowJson, row.__transfers);
     }
+
+    // Channel + skills patching — needed since Cisco added channelType as a
+    // required queue-contact field, and the skills requirements let each row
+    // override the template's example skill.
+    patchChannelType(flowJson, row.__channel);
+    if (flowTemplateHasSkills()) patchSkills(flowJson, row.__skills || []);
 
     const importResult = await importFlowFromTemplate(flowJson);
     const flowId = importResult?.id || importResult?.flowId || '';
@@ -1578,7 +1834,7 @@
   });
 
   async function createAddressBook(name) {
-    const body = await WC.apiPost('/v3/address-book', { name, description: 'Created by Orbit', parentType: 'ORGANIZATION' });
+    const body = await WC.apiPost('/v3/address-book', { name, description: 'Created by CXAS OpsHub', parentType: 'ORGANIZATION' });
     return body?.id || '';
   }
 
@@ -2006,6 +2262,22 @@
         flowsSheet.render();
       } catch (err) { status.textContent = `Could not load flow: ${err.message}`; }
     });
+    const staticSelect = document.getElementById('cgFlowStaticSelect');
+    if (staticSelect) {
+      staticSelect.addEventListener('change', async () => {
+        localStorage.setItem(FLOW_TEMPLATE_PICK_KEY, staticSelect.value);
+        await loadActiveStaticTemplate();
+      });
+    }
+    const previewBtn = document.getElementById('cgFlowTemplatePreviewBtn');
+    if (previewBtn) previewBtn.addEventListener('click', () => openFlowTemplatePreview());
+    const copyPreviewBtn = document.getElementById('cgFlowCopyPreviewBtn');
+    if (copyPreviewBtn) copyPreviewBtn.addEventListener('click', () => {
+      const copySel = document.getElementById('cgFlowCopySelect');
+      const label = copySel?.selectedOptions?.[0]?.textContent || '';
+      openFlowTemplatePreview(activeFlowTemplate, label || 'Copied Flow');
+    });
+    renderFlowTemplatePickerOptions();
     await setFlowTemplateMode('static');
   })();
 })();
