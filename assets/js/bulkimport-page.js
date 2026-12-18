@@ -1686,10 +1686,12 @@
 
     const phones = row.__phones || [];
     let phoneErrors = 0;
+    let lastPhoneError = '';
     for (const p of phones) {
       sheet.setRowStatus(index, 'active', `Assigning number ${p.pstn}…`);
-      const loc = byNameLower(org.locations, p.location);
-      if (!loc) { phoneErrors++; continue; }
+      // The phone modal saves {locationId, pstn, extension} — look up by id, not name.
+      const loc = org.locations.find((l) => l.id === p.locationId);
+      if (!loc) { phoneErrors++; lastPhoneError = `Location ${p.locationId || '(empty)'} not found`; continue; }
       const decodedLocId = decodeWebexId(loc.id);
       const pstn = p.pstn.startsWith('+') ? p.pstn.replace(/\s/g, '') : `+${p.pstn.replace(/\s/g, '')}`;
       try {
@@ -1699,9 +1701,12 @@
           dialledNumber: pstn, dialledNumberDigits: pstn.replace(/^\+/, ''),
           ...(p.extension ? { extension: p.extension } : {})
         });
-      } catch { phoneErrors++; }
+      } catch (err) { phoneErrors++; lastPhoneError = err?.message || 'dial-number POST failed'; }
     }
-    return phoneErrors ? `${name} (${phoneErrors} number(s) failed)` : name;
+    if (phones.length && phoneErrors === phones.length) {
+      throw new Error(`Entry point created but all ${phoneErrors} number(s) failed to assign — ${lastPhoneError}`);
+    }
+    return phoneErrors ? `${name} (${phoneErrors} number(s) failed — ${lastPhoneError})` : name;
   }
 
   /* ════════════════════════════════════════════════════════════════
