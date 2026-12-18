@@ -555,7 +555,7 @@
       const { start, end } = defaultOverrideWindow();
       const ovResult = await WC.apiPost('/overrides', {
         name: `${name} Override`, description: row.description || '', timezone,
-        overrides: [{ name: 'Placeholder', startDateTime: start, endDateTime: end, workingHours: false }]
+        overrides: [{ name: 'Placeholder', startDateTime: start, endDateTime: end, workingHours: false, type: 'NON_WORKING_HOURS' }]
       });
       overridesId = ovResult?.id || '';
     }

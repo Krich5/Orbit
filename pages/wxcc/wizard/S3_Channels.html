@@ -2215,7 +2215,7 @@
               name: ovName,
               description: ovName,
               timezone: bhTz,
-              overrides: [{ name: 'Placeholder', startDateTime: ovStart, endDateTime: ovEnd, workingHours: false }]
+              overrides: [{ name: 'Placeholder', startDateTime: ovStart, endDateTime: ovEnd, workingHours: false, type: 'NON_WORKING_HOURS' }]
             });
             overridesId = ovResult?.id || '';
             fspSetStep('override', 'done', ovName);
