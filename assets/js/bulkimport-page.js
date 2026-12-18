@@ -586,20 +586,20 @@
   const FLOW_TEMPLATES = [
     {
       key: 'skills_channel',
-      label: 'Skills + Channel → Queue (current)',
-      description: 'Up-to-date Skills-to-Queue template that includes the new channelType block Cisco now requires on queue-contact nodes. Pick skills (static), condition and value per row. Use for queues that have skills assigned.',
+      label: 'Skills → Queue (with sample skill)',
+      description: 'Skills-to-Queue template that includes the new channelType block and a sample skill requirement. Pick skills (static), condition and value per row. Use for queues that have skills assigned.',
       url: '../../assets/templates/Skills_to_Queue_with_Channel.json'
     },
     {
       key: 'skills_queue',
-      label: 'Skills → Queue (legacy, no channel)',
-      description: 'Older Skills-to-Queue template without the channelType field — kept for tenants that have not rolled out the new channel requirement yet. May fail import if your tenant now requires channelType.',
+      label: 'Skills → Queue (legacy)',
+      description: 'Original Skills-to-Queue template, now also patched with the channelType block. No sample skill requirement — add your own per-row from the Skills… column.',
       url: '../../assets/templates/API_Tools_Skills_to_Queue_Template.json'
     },
     {
       key: 'agent_team',
       label: 'Agent Team (no skills)',
-      description: 'Routes directly to a specific agent-team queue without skill-based routing. Use for queues where skills are not configured.',
+      description: 'Routes directly to a specific agent-team queue without skill-based routing. Includes the channelType block. Use for queues where skills are not configured.',
       url: '../../assets/templates/Template1_Agent_Team.json'
     }
   ];
