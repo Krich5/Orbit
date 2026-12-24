@@ -184,7 +184,7 @@
     if (searchSelectPanel) return searchSelectPanel;
     const panel = document.createElement('div');
     panel.className = 'cg-search-select-panel hidden';
-    panel.innerHTML = '<input type="text" class="cg-search-select-input" placeholder="Search…" autocomplete="off"><div class="cg-search-select-list"></div>';
+    panel.innerHTML = '<input type="text" class="cg-search-select-input" placeholder="Search…" autocomplete="off"><div class="cg-search-select-count" hidden></div><div class="cg-search-select-list"></div>';
     document.body.appendChild(panel);
     searchSelectPanel = panel;
     return panel;
@@ -211,10 +211,13 @@
     panel.__trigger = triggerEl;
     const input = panel.querySelector('.cg-search-select-input');
     const list = panel.querySelector('.cg-search-select-list');
+    const count = panel.querySelector('.cg-search-select-count');
     const sorted = options.slice().sort((a, b) => (a.label || '').localeCompare(b.label || ''));
+    const MAX_RENDER = 500;
     function renderList(query) {
       const q = query.trim().toLowerCase();
-      const matches = (q ? sorted.filter((o) => (o.label || '').toLowerCase().includes(q)) : sorted).slice(0, 200);
+      const filtered = q ? sorted.filter((o) => (o.label || '').toLowerCase().includes(q)) : sorted;
+      const matches = filtered.slice(0, MAX_RENDER);
       list.innerHTML = matches.length
         ? matches.map((o) => `<div class="cg-search-select-option${String(o.value) === String(currentValue) && o.value !== '' ? ' active' : ''}" data-value="${escHtml(o.value)}">${escHtml(o.label || '(blank)')}</div>`).join('')
         : '<div class="cg-search-select-nomatch">No matches</div>';
@@ -225,16 +228,51 @@
           hideSearchSelectPanel();
         });
       });
+      if (count) {
+        const total = sorted.length;
+        if (total <= 1) {
+          count.hidden = true;
+        } else {
+          count.hidden = false;
+          const shownNote = filtered.length > MAX_RENDER ? ` (first ${MAX_RENDER} shown — type to filter)` : '';
+          count.textContent = q
+            ? `${filtered.length} match${filtered.length === 1 ? '' : 'es'} of ${total}${shownNote}`
+            : `${total} item${total === 1 ? '' : 's'} — type to filter${shownNote}`;
+        }
+      }
+      // Keep the currently selected option visible when the panel first opens.
+      if (!q) {
+        const activeItem = list.querySelector('.cg-search-select-option.active');
+        if (activeItem) activeItem.scrollIntoView({ block: 'nearest' });
+      }
     }
     input.value = '';
     renderList('');
     input.oninput = () => renderList(input.value);
     input.onkeydown = (e) => { if (e.key === 'Escape') hideSearchSelectPanel(); };
-    const rect = triggerEl.getBoundingClientRect();
-    panel.style.left = `${Math.min(rect.left, window.innerWidth - 260)}px`;
-    panel.style.top = `${rect.bottom + 2}px`;
-    panel.style.width = `${Math.max(rect.width, 220)}px`;
+    // Positioning — prefer below the trigger, but flip above when the panel
+    // would otherwise be clipped at the bottom of the viewport. Width grows
+    // to fit the longest label (within reason) so long flow names are visible.
     panel.classList.remove('hidden');
+    panel.style.visibility = 'hidden';
+    panel.style.top = '0px';
+    panel.style.left = '0px';
+    const rect = triggerEl.getBoundingClientRect();
+    const minWidth = Math.max(rect.width, 260);
+    const maxWidth = Math.min(window.innerWidth - 24, 520);
+    const desiredWidth = Math.min(maxWidth, Math.max(minWidth, panel.scrollWidth));
+    panel.style.width = `${desiredWidth}px`;
+    const panelHeight = panel.offsetHeight;
+    const spaceBelow = window.innerHeight - rect.bottom - 8;
+    const spaceAbove = rect.top - 8;
+    const openAbove = spaceBelow < Math.min(panelHeight, 260) && spaceAbove > spaceBelow;
+    const top = openAbove
+      ? Math.max(8, rect.top - panelHeight - 2)
+      : Math.min(rect.bottom + 2, window.innerHeight - panelHeight - 8);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - desiredWidth - 8));
+    panel.style.top = `${top}px`;
+    panel.style.left = `${left}px`;
+    panel.style.visibility = '';
     setTimeout(() => input.focus(), 0);
   }
 
