@@ -683,14 +683,29 @@
   function extractFlowList(data) {
     return Array.isArray(data) ? data : (data?.items || data?.data || data?.flows || []);
   }
+  // Cisco's flow-store responds with {"meta":{"page":0,"pageSize":10,"totalPages":N,"totalRecords":N,"links":{"next":"..."}}, "data":[...]}.
+  // The old helpers only looked at top-level `total` / `links.next`, so every
+  // response looked like "one page, no more" even when meta.totalPages said
+  // otherwise — the picker stopped at the first 10 flows a project returned.
   function getFlowListTotalPages(data, pageSize) {
-    const total = data?.total || data?.totalCount || data?.count || data?.meta?.totalCount || data?.meta?.total || 0;
-    const size = data?.pageSize || data?.size || data?.meta?.pageSize || pageSize;
+    if (data?.meta?.totalPages) return Number(data.meta.totalPages) || 0;
+    const total = data?.meta?.totalRecords
+      || data?.meta?.totalCount
+      || data?.meta?.total
+      || data?.total
+      || data?.totalCount
+      || data?.count
+      || 0;
+    const size = data?.meta?.pageSize
+      || data?.meta?.size
+      || data?.pageSize
+      || data?.size
+      || pageSize;
     if (!total || !size) return 0;
     return Math.ceil(total / size);
   }
   function getFlowListNextPageUrl(data) {
-    return data?.links?.next || data?.next || data?.meta?.next || '';
+    return data?.meta?.links?.next || data?.links?.next || data?.next || data?.meta?.next || '';
   }
 
   let flowListCache = null;
@@ -728,14 +743,10 @@
   }
 
   async function fetchProjectFlows(projectId) {
-    const pageSize = 200;
-    let items = [];
+    const pageSize = 100;
+    const baseUrl = `https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project/${encodeURIComponent(projectId)}/flows`;
+    const items = [];
     const seen = new Set();
-    let page = 0;
-    let nextUrl = '';
-    let totalPages = 0;
-    let guard = 0;
-    let mode = 'page';
     const addItems = (arr) => {
       let added = 0;
       arr.forEach((f) => {
@@ -748,33 +759,43 @@
       return added;
     };
 
-    do {
-      const data = nextUrl
-        ? await proxyGetJson(nextUrl)
-        : await proxyGetJson(`https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project/${encodeURIComponent(projectId)}/flows?page=${page}&pageSize=${pageSize}&size=${pageSize}`);
-      const added = addItems(extractFlowList(data));
-      totalPages = totalPages || getFlowListTotalPages(data, pageSize);
-      nextUrl = getFlowListNextPageUrl(data);
-      page++;
-      guard++;
-      if (!nextUrl && !totalPages && added === 0) {
-        if (mode === 'page') {
-          mode = 'offset';
-          page = 0; guard = 0; nextUrl = ''; totalPages = 0;
-          items = []; seen.clear();
-        }
+    // Page-based first. meta.links.next is a relative Cisco path the proxy
+    // rejects, so we drive the loop by meta.totalPages instead and just
+    // bump `page` ourselves — more reliable across tenants.
+    let page = 0;
+    let totalPages = 1;
+    let guard = 0;
+    while (page < totalPages && guard < 50) {
+      let data;
+      try {
+        data = await proxyGetJson(`${baseUrl}?page=${page}&pageSize=${pageSize}&size=${pageSize}`);
+      } catch (err) {
+        if (page === 0) throw err;
         break;
       }
-    } while ((nextUrl || (totalPages && page < totalPages) || page < 50) && guard < 50);
+      const batch = extractFlowList(data);
+      addItems(batch);
+      const detected = getFlowListTotalPages(data, pageSize);
+      if (detected) totalPages = detected;
+      if (batch.length === 0) break;
+      page++;
+      guard++;
+    }
 
-    if (mode === 'offset') {
+    // Fallback: some tenants only speak offset/limit — try that if page-based
+    // produced nothing at all.
+    if (items.length === 0) {
       let offset = 0;
       guard = 0;
       while (guard < 50) {
-        const data = await proxyGetJson(`https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project/${encodeURIComponent(projectId)}/flows?offset=${offset}&limit=${pageSize}`);
+        let data;
+        try {
+          data = await proxyGetJson(`${baseUrl}?offset=${offset}&limit=${pageSize}`);
+        } catch { break; }
         const batch = extractFlowList(data);
+        if (batch.length === 0) break;
         const added = addItems(batch);
-        if (batch.length === 0 || added === 0) break;
+        if (added === 0) break;
         offset += pageSize;
         guard++;
       }
