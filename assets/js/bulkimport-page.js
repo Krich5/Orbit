@@ -694,52 +694,74 @@
   }
 
   let flowListCache = null;
-  async function fetchFlowList() {
-    if (flowListCache) return flowListCache;
-    const pageSize = 200;
-    const proxyGet = async (ciscoUrl) => {
-      const r = await fetch(`${FLOW_PROXY}?url=${encodeURIComponent(ciscoUrl)}`, { headers: WC.fetchHeaders });
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(body?.message || body?.error?.reason || `Flow list request failed: HTTP ${r.status}`);
-      return body;
-    };
+  // Populated by fetchFlowList so export/publish calls route to the project
+  // a flow actually lives in — tenants with multiple flow-store projects
+  // need this, since FLOW_STORE_PROJECT is only the "current" one from
+  // localStorage.
+  const flowIdToProjectId = {};
 
-    let allFlows = [];
-    const seenIds = new Set();
+  async function proxyGetJson(ciscoUrl) {
+    const r = await fetch(`${FLOW_PROXY}?url=${encodeURIComponent(ciscoUrl)}`, { headers: WC.fetchHeaders });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body?.message || body?.error?.reason || `HTTP ${r.status}`);
+    return body;
+  }
+
+  // Tenants commonly carry more than one flow-store project; Control Hub's
+  // Flow Designer merges them for its picker, and this tool should too.
+  // If the discovery endpoint is unavailable or returns nothing, fall back
+  // to the single FLOW_STORE_PROJECT so behaviour matches what it was.
+  async function listFlowProjects() {
+    const ciscoUrl = `https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project`;
+    try {
+      const body = await proxyGetJson(ciscoUrl);
+      const list = Array.isArray(body) ? body
+        : Array.isArray(body.data) ? body.data
+        : Array.isArray(body.items) ? body.items
+        : Array.isArray(body.projects) ? body.projects
+        : Array.isArray(body.content) ? body.content
+        : Array.isArray(body?.data?.content) ? body.data.content : [];
+      const ids = Array.from(new Set(list.map((p) => p?.id).filter(Boolean)));
+      if (ids.length) return ids;
+    } catch {}
+    return [FLOW_STORE_PROJECT];
+  }
+
+  async function fetchProjectFlows(projectId) {
+    const pageSize = 200;
+    let items = [];
+    const seen = new Set();
     let page = 0;
     let nextUrl = '';
     let totalPages = 0;
     let guard = 0;
     let mode = 'page';
+    const addItems = (arr) => {
+      let added = 0;
+      arr.forEach((f) => {
+        const id = f?.id || '';
+        if (id && seen.has(id)) return;
+        if (id) seen.add(id);
+        items.push(f);
+        added++;
+      });
+      return added;
+    };
 
     do {
       const data = nextUrl
-        ? await proxyGet(nextUrl)
-        : await proxyGet(`https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project/${encodeURIComponent(FLOW_STORE_PROJECT)}/flows?page=${page}&pageSize=${pageSize}&size=${pageSize}`);
-      const items = extractFlowList(data);
-      let added = 0;
-      items.forEach((f) => {
-        const id = f?.id || '';
-        if (id && seenIds.has(id)) return;
-        if (id) seenIds.add(id);
-        allFlows.push(f);
-        added++;
-      });
+        ? await proxyGetJson(nextUrl)
+        : await proxyGetJson(`https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project/${encodeURIComponent(projectId)}/flows?page=${page}&pageSize=${pageSize}&size=${pageSize}`);
+      const added = addItems(extractFlowList(data));
       totalPages = totalPages || getFlowListTotalPages(data, pageSize);
       nextUrl = getFlowListNextPageUrl(data);
       page++;
       guard++;
-
-      // No next-page info and nothing new this round means page/pageSize
-      // stopped producing results — try offset/limit before giving up
-      // entirely (this tenant's page-based fetch returning nothing on the
-      // very first call is exactly the case that needs the fallback, so
-      // that check has to run before any unconditional break).
       if (!nextUrl && !totalPages && added === 0) {
         if (mode === 'page') {
           mode = 'offset';
           page = 0; guard = 0; nextUrl = ''; totalPages = 0;
-          allFlows = []; seenIds.clear();
+          items = []; seen.clear();
         }
         break;
       }
@@ -749,28 +771,48 @@
       let offset = 0;
       guard = 0;
       while (guard < 50) {
-        const data = await proxyGet(`https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project/${encodeURIComponent(FLOW_STORE_PROJECT)}/flows?offset=${offset}&limit=${pageSize}`);
-        const items = extractFlowList(data);
-        let added = 0;
-        items.forEach((f) => {
-          const id = f?.id || '';
-          if (id && seenIds.has(id)) return;
-          if (id) seenIds.add(id);
-          allFlows.push(f);
-          added++;
-        });
-        if (items.length === 0 || added === 0) break;
+        const data = await proxyGetJson(`https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project/${encodeURIComponent(projectId)}/flows?offset=${offset}&limit=${pageSize}`);
+        const batch = extractFlowList(data);
+        const added = addItems(batch);
+        if (batch.length === 0 || added === 0) break;
         offset += pageSize;
         guard++;
       }
     }
+    return items;
+  }
 
+  async function fetchFlowList() {
+    if (flowListCache) return flowListCache;
+    const projectIds = await listFlowProjects();
+    const allFlows = [];
+    const seenIds = new Set();
+    for (const projectId of projectIds) {
+      try {
+        const flows = await fetchProjectFlows(projectId);
+        flows.forEach((f) => {
+          const id = f?.id || '';
+          if (id && seenIds.has(id)) return;
+          if (id) seenIds.add(id);
+          flowIdToProjectId[id] = projectId;
+          allFlows.push(f);
+        });
+      } catch (err) {
+        // One bad project shouldn't kill the whole list.
+        console.warn(`[OpsHub] Flow list failed for project ${projectId}:`, err);
+      }
+    }
     flowListCache = allFlows;
     return flowListCache;
   }
 
+  function projectForFlow(flowId) {
+    return flowIdToProjectId[flowId] || FLOW_STORE_PROJECT;
+  }
+
   async function fetchFlowExportJson(flowId) {
-    const ciscoUrl = `https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project/${encodeURIComponent(FLOW_STORE_PROJECT)}/flows/${encodeURIComponent(flowId)}:export`;
+    const projectId = projectForFlow(flowId);
+    const ciscoUrl = `https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project/${encodeURIComponent(projectId)}/flows/${encodeURIComponent(flowId)}:export`;
     const r = await fetch(`${FLOW_PROXY}?url=${encodeURIComponent(ciscoUrl)}`, { headers: WC.fetchHeaders });
     if (!r.ok) throw new Error(`Could not export flow: HTTP ${r.status}`);
     const text = await r.text();
@@ -788,7 +830,8 @@
   }
 
   async function publishFlow(flowId) {
-    const ciscoUrl = `https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project/${encodeURIComponent(FLOW_STORE_PROJECT)}/flows/${encodeURIComponent(flowId)}:publish`;
+    const projectId = projectForFlow(flowId);
+    const ciscoUrl = `https://api.wxcc-us1.cisco.com/flow-store/${encodeURIComponent(WC.ORG_ID)}/project/${encodeURIComponent(projectId)}/flows/${encodeURIComponent(flowId)}:publish`;
     const r = await fetch(`${FLOW_PROXY}?url=${encodeURIComponent(ciscoUrl)}&format=json`, {
       method: 'POST', headers: { ...WC.fetchHeaders, 'Content-Type': 'application/json' },
       body: JSON.stringify({ comment: 'Published via CXAS OpsHub', tagIds: ['Live'] })
