@@ -213,7 +213,7 @@
     const list = panel.querySelector('.cg-search-select-list');
     const count = panel.querySelector('.cg-search-select-count');
     const sorted = options.slice().sort((a, b) => (a.label || '').localeCompare(b.label || ''));
-    const MAX_RENDER = 500;
+    const MAX_RENDER = 5000;
     function renderList(query) {
       const q = query.trim().toLowerCase();
       const filtered = q ? sorted.filter((o) => (o.label || '').toLowerCase().includes(q)) : sorted;

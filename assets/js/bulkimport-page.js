@@ -759,35 +759,36 @@
       return added;
     };
 
-    // Page-based first. meta.links.next is a relative Cisco path the proxy
-    // rejects, so we drive the loop by meta.totalPages instead and just
-    // bump `page` ourselves — more reliable across tenants.
+    // Page-based first. Drive the loop by "did we actually get new items"
+    // rather than meta.totalPages — some tenants omit meta.totalPages, which
+    // used to make us stop after a single page. Stop when a page is empty or
+    // every item was a duplicate of something we already have. Guard is high
+    // enough for ~20k flows which is far beyond any real tenant.
     let page = 0;
-    let totalPages = 1;
     let guard = 0;
-    while (page < totalPages && guard < 50) {
+    let pageMode = true;
+    while (guard < 200) {
       let data;
       try {
         data = await proxyGetJson(`${baseUrl}?page=${page}&pageSize=${pageSize}&size=${pageSize}`);
       } catch (err) {
-        if (page === 0) throw err;
+        if (page === 0) { pageMode = false; break; }
         break;
       }
       const batch = extractFlowList(data);
-      addItems(batch);
-      const detected = getFlowListTotalPages(data, pageSize);
-      if (detected) totalPages = detected;
       if (batch.length === 0) break;
+      const added = addItems(batch);
+      if (added === 0) break;
       page++;
       guard++;
     }
 
     // Fallback: some tenants only speak offset/limit — try that if page-based
     // produced nothing at all.
-    if (items.length === 0) {
+    if (!pageMode || items.length === 0) {
       let offset = 0;
       guard = 0;
-      while (guard < 50) {
+      while (guard < 200) {
         let data;
         try {
           data = await proxyGetJson(`${baseUrl}?offset=${offset}&limit=${pageSize}`);
